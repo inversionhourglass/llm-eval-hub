@@ -1,0 +1,516 @@
+import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
+import { AlertTriangle, Award, Download, Gauge, ShieldCheck, Zap } from 'lucide-react';
+import type { EChartsOption } from 'echarts';
+import { EChart } from '../components/EChart.js';
+import {
+  apiJson,
+  type DomainSummaryItem,
+  type ExperimentSummaryItem,
+  type LeaderboardRow,
+  type OverviewResponse,
+} from '../lib/api.js';
+
+export function OverviewRecommenderPage() {
+  const { t, i18n } = useTranslation();
+  const isZh = i18n.language === 'zh-CN';
+
+  const [domain, setDomain] = useState('backend');
+  const [sliceMode, setSliceMode] = useState<'same-agent' | 'compare-harness' | 'combined'>('same-agent');
+  const [harness, setHarness] = useState('');
+  const [canonicalModel, setCanonicalModel] = useState('');
+  const [judgeModel, setJudgeModel] = useState('');
+  const [purityMode, setPurityMode] = useState<'clean' | 'clean,partial-leak' | 'clean,partial-leak,tainted'>('clean,partial-leak');
+  const [blindOnly, setBlindOnly] = useState(false);
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [paretoX, setParetoX] = useState<'modelDurationSec' | 'wallClockSec' | 'costUsd' | 'reasoningTokens'>('modelDurationSec');
+
+  const domainSummaryQuery = useQuery({
+    queryKey: ['domain-summary'],
+    queryFn: () => apiJson<DomainSummaryItem[]>('/api/analytics/domain-summary'),
+  });
+
+  const queryParams = useMemo(() => {
+    const p = new URLSearchParams();
+    p.set('domain', domain);
+    p.set('sliceMode', sliceMode);
+    p.set('purity', purityMode);
+    p.set('paretoX', paretoX);
+    if (harness) p.set('harness', harness);
+    if (canonicalModel) p.set('canonicalModel', canonicalModel);
+    if (judgeModel) p.set('judgeModel', judgeModel);
+    if (blindOnly) p.set('judgingMode', 'blind');
+    if (selectedTags.length > 0) p.set('tags', selectedTags.join(','));
+    return p.toString();
+  }, [domain, sliceMode, purityMode, paretoX, harness, canonicalModel, judgeModel, blindOnly, selectedTags]);
+
+  const overviewQuery = useQuery({
+    queryKey: ['overview', queryParams],
+    queryFn: () => apiJson<OverviewResponse>(`/api/analytics/overview?${queryParams}`),
+  });
+
+  const expListQuery = useQuery({
+    queryKey: ['experiments', domain],
+    queryFn: () => apiJson<ExperimentSummaryItem[]>(`/api/experiments?domain=${encodeURIComponent(domain)}`),
+  });
+
+  const overview = overviewQuery.data;
+
+  const paretoOption: EChartsOption = useMemo(() => {
+    const pts = overview?.pareto ?? [];
+    const frontier = pts.filter((p) => p.isParetoOptimal).sort((a, b) => a.xValue - b.xValue);
+    return {
+      backgroundColor: 'transparent',
+      tooltip: {
+        trigger: 'item',
+        formatter: (params: unknown) => {
+          const item = params as { data?: { meta?: OverviewResponse['pareto'][number] } };
+          const m = item.data?.meta;
+          if (!m) return '';
+          return `<strong>${m.displayLabel}</strong><br/>Elo: ${m.elo} · Avg: ${m.avgScore}<br/>X: ${m.xValue}${m.reasoningTokens ? `<br/>Reason Tok: ${m.reasoningTokens.toLocaleString()}` : ''}${m.isParetoOptimal ? '<br/><span style="color:#34d399">★ Pareto Optimal</span>' : ''}`;
+        },
+      },
+      grid: { left: 52, right: 24, top: 24, bottom: 44 },
+      xAxis: {
+        type: 'value',
+        name: t(
+          paretoX === 'modelDurationSec'
+            ? 'overview.axisModelDur'
+            : paretoX === 'wallClockSec'
+              ? 'overview.axisWallClock'
+              : paretoX === 'costUsd'
+                ? 'overview.axisCost'
+                : 'overview.axisReasonTok',
+        ),
+        nameLocation: 'middle',
+        nameGap: 26,
+        axisLabel: { color: '#94a3b8' },
+        nameTextStyle: { color: '#94a3b8' },
+        splitLine: { lineStyle: { color: 'rgba(148,163,184,0.12)' } },
+      },
+      yAxis: {
+        type: 'value',
+        scale: true,
+        axisLabel: { color: '#94a3b8' },
+        splitLine: { lineStyle: { color: 'rgba(148,163,184,0.12)' } },
+      },
+      series: [
+        {
+          type: 'line',
+          data: frontier.map((p) => [p.xValue, p.avgScore]),
+          lineStyle: { color: '#34d399', type: 'dashed', width: 2 },
+          symbol: 'none',
+          silent: true,
+        },
+        {
+          type: 'scatter',
+          data: pts.map((p) => ({
+            value: [p.xValue, p.avgScore],
+            symbolSize: p.reasoningTokens ? Math.max(12, Math.min(34, Math.sqrt(p.reasoningTokens) * 0.14)) : 16,
+            itemStyle: {
+              color: p.isParetoOptimal ? '#34d399' : '#38bdf8',
+              opacity: 0.85,
+              borderColor: '#0f172a',
+              borderWidth: 1.5,
+            },
+            label: {
+              show: true,
+              position: 'top',
+              formatter: p.displayLabel,
+              color: '#cbd5e1',
+              fontSize: 11,
+            },
+            meta: p,
+          })),
+        },
+      ],
+    };
+  }, [overview?.pareto, paretoX, t]);
+
+  const toggleTag = (tag: string) => {
+    setSelectedTags((prev) => (prev.includes(tag) ? prev.filter((x) => x !== tag) : [...prev, tag]));
+  };
+
+  const confBadge = (level: LeaderboardRow['confidenceLevel'], n: number) => {
+    const cls =
+      level === 'high'
+        ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+        : level === 'medium'
+          ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+          : 'bg-rose-500/15 text-rose-300 border-rose-500/30';
+    const label =
+      level === 'high'
+        ? t('overview.confHigh')
+        : level === 'medium'
+          ? t('overview.confMedium')
+          : t('overview.confLow');
+    return (
+      <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] tabular-nums ${cls}`}>
+        n={n} · {label}
+      </span>
+    );
+  };
+
+  const spotlightCard = (
+    title: string,
+    entry: LeaderboardRow | null | undefined,
+    icon: React.ReactNode,
+    accent: string,
+    subMetric: string,
+  ) => (
+    <div className="panel p-4" style={{ borderTop: `3px solid ${accent}` }}>
+      <div className="flex items-center justify-between text-xs text-slate-400">
+        <span>{title}</span>
+        <span style={{ color: accent }}>{icon}</span>
+      </div>
+      <div className="mt-2 truncate text-lg font-bold text-slate-100">{entry?.displayLabel ?? '—'}</div>
+      <div className="mt-1 text-xs text-slate-400 tabular-nums">{entry ? subMetric : t('common.noData')}</div>
+    </div>
+  );
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-50">{t('overview.title')}</h1>
+          <p className="mt-1 text-sm text-slate-400">{t('overview.subtitle')}</p>
+        </div>
+        <a
+          href={`/api/export/summary.html?${queryParams}&lang=${i18n.language}`}
+          className="inline-flex items-center gap-2 rounded-lg border border-sky-400/40 bg-sky-500/15 px-3.5 py-2 text-xs font-semibold text-sky-300 hover:bg-sky-500/25"
+        >
+          <Download className="h-4 w-4" />
+          {t('common.exportHtml')}
+        </a>
+      </div>
+
+      {/* Domain isolation strip */}
+      <div className="panel p-4">
+        <div className="mb-2.5 text-xs font-medium text-slate-400">{t('overview.allDomainsStrip')}</div>
+        <div className="flex flex-wrap gap-2">
+          {(domainSummaryQuery.data ?? []).map((item) => {
+            const active = item.domain.id === domain;
+            return (
+              <button
+                key={item.domain.id}
+                type="button"
+                onClick={() => {
+                  setDomain(item.domain.id);
+                  setSelectedTags([]);
+                }}
+                className={`chip-btn ${active ? 'chip-btn-active' : ''}`}
+              >
+                <span>{isZh ? item.domain.labelZh : item.domain.labelEn}</span>
+                <span className="rounded bg-slate-900/70 px-1.5 py-0.5 text-[10px] text-slate-300 tabular-nums">
+                  {item.experimentCount > 0 ? item.experimentCount : t('overview.noExpYet')}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Multi-dimensional filters */}
+      <div className="panel grid gap-3 p-4 md:grid-cols-2 lg:grid-cols-6">
+        <label className="text-xs text-slate-400">
+          {t('overview.sliceMode')}
+          <select
+            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
+            value={sliceMode}
+            onChange={(e) => setSliceMode(e.target.value as typeof sliceMode)}
+          >
+            <option value="same-agent">{t('overview.sliceSameAgent')}</option>
+            <option value="compare-harness">{t('overview.sliceCompareHarness')}</option>
+            <option value="combined">{t('overview.sliceCombined')}</option>
+          </select>
+        </label>
+        <label className="text-xs text-slate-400">
+          {t('overview.harness')}
+          <select
+            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
+            value={harness}
+            onChange={(e) => setHarness(e.target.value)}
+          >
+            <option value="">{t('common.all')}</option>
+            {(overview?.meta.availableHarnesses ?? []).map((h) => (
+              <option key={h} value={h}>{h}</option>
+            ))}
+          </select>
+        </label>
+        <label className="text-xs text-slate-400">
+          {t('overview.model')}
+          <select
+            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
+            value={canonicalModel}
+            onChange={(e) => setCanonicalModel(e.target.value)}
+          >
+            <option value="">{t('common.all')}</option>
+            {(overview?.meta.availableModels ?? []).map((m) => (
+              <option key={m} value={m}>{m}</option>
+            ))}
+          </select>
+        </label>
+        <label className="text-xs text-slate-400">
+          {t('overview.judge')}
+          <select
+            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
+            value={judgeModel}
+            onChange={(e) => setJudgeModel(e.target.value)}
+          >
+            <option value="">{t('common.all')}</option>
+            {(overview?.meta.allJudges ?? []).map((j) => (
+              <option key={j} value={j}>{j}</option>
+            ))}
+          </select>
+        </label>
+        <label className="text-xs text-slate-400">
+          {t('overview.purity')}
+          <select
+            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
+            value={purityMode}
+            onChange={(e) => setPurityMode(e.target.value as typeof purityMode)}
+          >
+            <option value="clean">{t('overview.purityCleanOnly')}</option>
+            <option value="clean,partial-leak">{t('overview.purityIncludePartial')}</option>
+            <option value="clean,partial-leak,tainted">{t('overview.purityAll')}</option>
+          </select>
+        </label>
+        <div className="flex items-end">
+          <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-200">
+            <input type="checkbox" checked={blindOnly} onChange={(e) => setBlindOnly(e.target.checked)} />
+            {t('overview.blindOnly')}
+          </label>
+        </div>
+        {(overview?.meta.availableTags ?? []).length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-1 lg:col-span-6">
+            <span className="mr-1 text-xs text-slate-400">{t('overview.tags')}:</span>
+            {overview!.meta.availableTags.map((tag) => (
+              <button
+                key={tag}
+                type="button"
+                onClick={() => toggleTag(tag)}
+                className={`chip-btn ${selectedTags.includes(tag) ? 'chip-btn-active' : ''}`}
+              >
+                #{tag}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Transparency banners */}
+      {overview?.meta.hasMixedJudges && (
+        <div className="flex items-center gap-2 rounded-xl border border-amber-400/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">
+          <AlertTriangle className="h-4 w-4 shrink-0" />
+          <span>{t('overview.mixedJudgeWarn', { judges: overview.meta.judgesPresent.join(', ') })}</span>
+        </div>
+      )}
+      {overview?.meta.hasTaintedRuns && (
+        <div className="flex items-center gap-2 rounded-xl border border-rose-400/30 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200">
+          <AlertTriangle className="h-4 w-4 shrink-0" />
+          <span>{t('overview.taintedWarn')}</span>
+        </div>
+      )}
+
+      {/* Spotlight Cards */}
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {spotlightCard(
+          t('overview.spotCeiling'),
+          overview?.recommendations.ceiling,
+          <Award className="h-4 w-4" />,
+          '#38bdf8',
+          `Elo ${overview?.recommendations.ceiling?.elo ?? '—'} · ${overview?.recommendations.ceiling?.avgScore ?? '—'} pts`,
+        )}
+        {spotlightCard(
+          t('overview.spotReliable'),
+          overview?.recommendations.mostReliable,
+          <ShieldCheck className="h-4 w-4" />,
+          '#34d399',
+          `Min ${overview?.recommendations.mostReliable?.minScore ?? '—'} · Fail ${overview?.recommendations.mostReliable?.failRate ?? '—'}%`,
+        )}
+        {spotlightCard(
+          t('overview.spotFastest'),
+          overview?.recommendations.fastest,
+          <Zap className="h-4 w-4" />,
+          '#fbbf24',
+          overview?.recommendations.fastest?.avgModelDurationSec !== null
+            ? `${overview?.recommendations.fastest?.avgModelDurationSec}s model / ${overview?.recommendations.fastest?.avgScore} pts`
+            : `${overview?.recommendations.fastest?.avgWallClockSec ?? '—'}s wall`,
+        )}
+        {spotlightCard(
+          t('overview.spotValue'),
+          overview?.recommendations.bestValue,
+          <Gauge className="h-4 w-4" />,
+          '#a78bfa',
+          overview?.recommendations.bestValue?.avgCostUsd
+            ? `$${overview.recommendations.bestValue.avgCostUsd}${overview.recommendations.bestValue.costIsEstimated ? ` (${t('common.estimated')})` : ''} · ${overview.recommendations.bestValue.avgScore} pts`
+            : `${overview?.recommendations.bestValue?.avgReasoningTokens?.toLocaleString() ?? '—'} tok`,
+        )}
+      </div>
+
+      {/* Empty state */}
+      {!overviewQuery.isLoading && (overview?.leaderboard.length ?? 0) === 0 ? (
+        <div className="panel p-10 text-center text-sm text-slate-400">
+          <p>{t('overview.emptyDomainHint')}</p>
+          <Link
+            to="/admin"
+            className="mt-3 inline-flex rounded-lg border border-sky-400/40 bg-sky-500/15 px-4 py-2 text-xs font-semibold text-sky-300"
+          >
+            {t('nav.admin')} →
+          </Link>
+        </div>
+      ) : (
+        <>
+          {/* Leaderboard Table */}
+          <div className="panel overflow-hidden">
+            <div className="border-b border-slate-800 px-5 py-3 text-sm font-semibold text-slate-100">
+              {t('overview.leaderboardTitle')}
+              <span className="ml-2 text-xs font-normal text-slate-400 tabular-nums">
+                ({overview?.meta.experimentCount ?? 0} {t('common.experiments')} · {overview?.meta.runCount ?? 0} {t('common.runs')})
+              </span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead className="bg-slate-900/80 text-slate-400">
+                  <tr>
+                    <th className="px-3 py-2.5">{t('overview.colRank')}</th>
+                    <th className="px-3 py-2.5">{t('overview.colEntity')}</th>
+                    <th className="px-3 py-2.5 text-right">{t('overview.colElo')}</th>
+                    <th className="px-3 py-2.5 text-right">{t('overview.colWinRate')}</th>
+                    <th className="px-3 py-2.5 text-right">{t('overview.colAvg')}</th>
+                    <th className="px-3 py-2.5 text-right">{t('overview.colFloor')}</th>
+                    <th className="px-3 py-2.5 text-right">{t('overview.colFailRate')}</th>
+                    <th className="px-3 py-2.5 text-right">{t('overview.colHardPass')}</th>
+                    <th className="px-3 py-2.5 text-right">{t('overview.colLatency')}</th>
+                    <th className="px-3 py-2.5 text-right">{t('overview.colReasonTok')}</th>
+                    <th className="px-3 py-2.5 text-right">{t('overview.colCost')}</th>
+                    <th className="px-3 py-2.5">{t('overview.colSamples')}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/80">
+                  {(overview?.leaderboard ?? []).map((row, idx) => (
+                    <tr key={row.entityKey} className="hover:bg-sky-500/5">
+                      <td className="px-3 py-2.5 font-semibold text-sky-400 tabular-nums">#{idx + 1}</td>
+                      <td className="px-3 py-2.5">
+                        {row.canonicalModelId ? (
+                          <Link
+                            to={`/profiles/model/${encodeURIComponent(row.canonicalModelId)}`}
+                            className="font-semibold text-slate-100 hover:text-sky-300"
+                          >
+                            {row.displayLabel}
+                          </Link>
+                        ) : row.harness ? (
+                          <Link
+                            to={`/profiles/harness/${encodeURIComponent(row.harness)}`}
+                            className="font-semibold text-slate-100 hover:text-sky-300"
+                          >
+                            {row.displayLabel}
+                          </Link>
+                        ) : (
+                          <span className="font-semibold text-slate-100">{row.displayLabel}</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5 text-right tabular-nums">
+                        <span className="font-bold text-slate-50">{row.elo}</span>
+                        <div className="text-[10px] text-slate-400">
+                          [{row.eloLow}, {row.eloHigh}]
+                        </div>
+                      </td>
+                      <td className="px-3 py-2.5 text-right tabular-nums">{row.winRate}%</td>
+                      <td className="px-3 py-2.5 text-right font-semibold tabular-nums">{row.avgScore}</td>
+                      <td className="px-3 py-2.5 text-right text-slate-300 tabular-nums">
+                        {row.minScore} / {row.p10Score}
+                      </td>
+                      <td className="px-3 py-2.5 text-right tabular-nums">
+                        <span className={row.failRate > 0 ? 'text-rose-300' : 'text-emerald-300'}>
+                          {row.failRate}%
+                        </span>
+                      </td>
+                      <td className="px-3 py-2.5 text-right tabular-nums">
+                        {row.hardCheckPassRate !== null ? `${row.hardCheckPassRate}%` : '—'}
+                      </td>
+                      <td className="px-3 py-2.5 text-right tabular-nums">
+                        {row.avgModelDurationSec !== null ? `${row.avgModelDurationSec}s` : '—'} /{' '}
+                        {row.avgWallClockSec !== null ? `${(row.avgWallClockSec / 60).toFixed(1)}m` : '—'}
+                      </td>
+                      <td className="px-3 py-2.5 text-right tabular-nums">
+                        {row.avgReasoningTokens !== null ? row.avgReasoningTokens.toLocaleString() : '—'}
+                      </td>
+                      <td className="px-3 py-2.5 text-right tabular-nums">
+                        {row.avgCostUsd !== null
+                          ? `$${row.avgCostUsd.toFixed(3)}${row.costIsEstimated ? '~' : ''}`
+                          : '—'}
+                      </td>
+                      <td className="px-3 py-2.5">{confBadge(row.confidenceLevel, row.sampleCount)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Pareto scatter */}
+          <div className="panel p-5">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold text-slate-100">{t('overview.paretoTitle')}</h2>
+              <div className="flex items-center gap-2 text-xs text-slate-400">
+                <span>{t('overview.paretoX')}:</span>
+                <select
+                  className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-100"
+                  value={paretoX}
+                  onChange={(e) => setParetoX(e.target.value as typeof paretoX)}
+                >
+                  <option value="modelDurationSec">{t('overview.axisModelDur')}</option>
+                  <option value="wallClockSec">{t('overview.axisWallClock')}</option>
+                  <option value="costUsd">{t('overview.axisCost')}</option>
+                  <option value="reasoningTokens">{t('overview.axisReasonTok')}</option>
+                </select>
+              </div>
+            </div>
+            <EChart option={paretoOption} height={320} />
+          </div>
+        </>
+      )}
+
+      {/* Recent experiments in this domain */}
+      {(expListQuery.data ?? []).length > 0 && (
+        <div className="panel overflow-hidden">
+          <div className="border-b border-slate-800 px-5 py-3 text-sm font-semibold text-slate-100">
+            {t('overview.recentExperiments')}
+          </div>
+          <div className="divide-y divide-slate-800/80">
+            {(expListQuery.data ?? []).map((exp) => (
+              <Link
+                key={exp.id}
+                to={`/experiments/${encodeURIComponent(exp.id)}`}
+                className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 hover:bg-sky-500/5"
+              >
+                <div>
+                  <div className="font-medium text-slate-100">{exp.title}</div>
+                  <div className="mt-1 flex flex-wrap gap-1.5 text-[11px] text-slate-400">
+                    <span>{exp.experimentMode}</span>
+                    <span>·</span>
+                    <span>{exp.judgingMode === 'blind' ? t('common.blind') : t('common.open')}</span>
+                    <span>·</span>
+                    <span>{exp.runCount} {t('common.runs')}</span>
+                    <span>·</span>
+                    <span>{exp.complexity}</span>
+                    {exp.tags.map((tg) => (
+                      <span key={tg} className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-300">#{tg}</span>
+                    ))}
+                  </div>
+                </div>
+                <div className="text-right text-xs tabular-nums">
+                  <div className="font-semibold text-emerald-300">{exp.topScore ?? '—'} pts</div>
+                  <div className="text-slate-400">{exp.topRunLabel ?? ''}</div>
+                </div>
+              </Link>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

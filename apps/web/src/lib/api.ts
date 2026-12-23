@@ -1,0 +1,308 @@
+export async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(init?.headers ?? {}),
+    },
+  });
+  if (!res.ok) {
+    const errText = await res.text();
+    let msg = `HTTP ${res.status}`;
+    try {
+      const parsed = JSON.parse(errText) as { error?: string };
+      if (parsed.error) msg = parsed.error;
+    } catch {
+      if (errText) msg = errText;
+    }
+    throw new Error(msg);
+  }
+  return (await res.json()) as T;
+}
+
+export interface DomainDef {
+  id: string;
+  labelZh: string;
+  labelEn: string;
+  descriptionZh: string;
+  descriptionEn: string;
+  isBuiltin: boolean;
+  rubricId: string;
+  rubricVersion: number;
+  dimensions: Array<{ id: string; labelZh: string; labelEn: string; weight: number }>;
+}
+
+export interface LeaderboardRow {
+  entityKey: string;
+  displayLabel: string;
+  canonicalModelId: string | null;
+  effortTier: string | null;
+  harness: string | null;
+  elo: number;
+  eloLow: number;
+  eloHigh: number;
+  wins: number;
+  losses: number;
+  ties: number;
+  matches: number;
+  winRate: number;
+  sampleCount: number;
+  experimentCount: number;
+  confidenceLevel: 'low' | 'medium' | 'high';
+  avgScore: number;
+  medianScore: number;
+  p10Score: number;
+  minScore: number;
+  maxScore: number;
+  failRate: number;
+  avgRelativeMargin: number;
+  hardCheckPassRate: number | null;
+  avgWallClockSec: number | null;
+  avgModelDurationSec: number | null;
+  avgReasoningTokens: number | null;
+  avgCostUsd: number | null;
+  costIsEstimated: boolean;
+  avgTurns: number | null;
+  avgToolsPerTurn: number | null;
+  toolErrorRate: number | null;
+  dimensionAverages: Record<string, number>;
+}
+
+export interface OverviewResponse {
+  domain: string;
+  sliceMode: 'same-agent' | 'compare-harness' | 'combined';
+  paretoX: 'modelDurationSec' | 'wallClockSec' | 'costUsd' | 'reasoningTokens';
+  leaderboard: LeaderboardRow[];
+  recommendations: {
+    ceiling: LeaderboardRow | null;
+    mostReliable: LeaderboardRow | null;
+    fastest: LeaderboardRow | null;
+    bestValue: LeaderboardRow | null;
+  };
+  pareto: Array<{
+    entityKey: string;
+    displayLabel: string;
+    canonicalModelId: string | null;
+    effortTier: string | null;
+    harness: string | null;
+    elo: number;
+    avgScore: number;
+    xValue: number;
+    reasoningTokens: number | null;
+    isParetoOptimal: boolean;
+  }>;
+  meta: {
+    experimentCount: number;
+    runCount: number;
+    judgesPresent: string[];
+    hasMixedJudges: boolean;
+    hasTaintedRuns: boolean;
+    availableTags: string[];
+    availableHarnesses: string[];
+    availableModels: string[];
+    allJudges: string[];
+    allNamespaces: string[];
+  };
+}
+
+export interface DomainSummaryItem {
+  domain: DomainDef;
+  experimentCount: number;
+  runCount: number;
+  topEntry: LeaderboardRow | null;
+  latestAt: string | null;
+}
+
+export interface ExperimentSummaryItem {
+  id: string;
+  title: string;
+  namespace: string;
+  domain: string;
+  proposedDomain: string | null;
+  experimentMode: string;
+  judgingMode: string;
+  complexity: string;
+  clarity: string;
+  repoType: string;
+  tags: string[];
+  hasSensitiveArtifacts: boolean;
+  runCount: number;
+  evaluationCount: number;
+  primaryJudge: string | null;
+  topRunLabel: string | null;
+  topScore: number | null;
+  createdAt: string;
+}
+
+export interface EffortScalingResponse {
+  pairedExperimentCount: number;
+  series: Array<{
+    canonicalModelId: string;
+    harness: string;
+    points: Array<{
+      effortTier: string;
+      sampleCount: number;
+      avgScore: number;
+      avgModelDurationSec: number | null;
+      avgWallClockSec: number | null;
+      avgReasoningTokens: number | null;
+      avgCostUsd: number | null;
+    }>;
+    transitions: Array<{
+      canonicalModelId: string;
+      harness: string;
+      fromTier: string;
+      toTier: string;
+      pairedCount: number;
+      deltaScore: number;
+      deltaModelDurationSec: number | null;
+      deltaReasoningTokens: number | null;
+      deltaCostUsd: number | null;
+      scorePer10kReasoningTokens: number | null;
+      isOverthinkingRegression: boolean;
+    }>;
+  }>;
+  regressions: Array<{
+    canonicalModelId: string;
+    harness: string;
+    fromTier: string;
+    toTier: string;
+    pairedCount: number;
+    deltaScore: number;
+    deltaReasoningTokens: number | null;
+  }>;
+  meta: {
+    runCount: number;
+    availableHarnesses: string[];
+    availableModels: string[];
+  };
+}
+
+export interface ThinkingTurnItem {
+  turn: number;
+  ts?: number;
+  durMs?: number;
+  reasonTok?: number;
+  outTok?: number;
+  think: string;
+  text: string;
+  tools: Array<{ name: string; summary: string; isError: boolean; durationMs?: number }>;
+}
+
+export interface HarnessCapItem {
+  id: string;
+  name: string;
+  maxTelemetryTier: 'L1' | 'L2' | 'L3';
+  adapterBuiltIn: boolean;
+  supportsThinkingText: string;
+  supportsReasoningTokens: string;
+  supportsModelDuration: string;
+  supportsCost: string;
+  supportsToolTimeline: string;
+  defaultLogPath: string;
+  notesZh: string;
+  notesEn: string;
+}
+
+export interface ExperimentDetailResponse {
+  experiment: {
+    id: string;
+    title: string;
+    namespace: string;
+    projectRef: string | null;
+    domain: string;
+    proposedDomain: string | null;
+    proposedDomainReason: string | null;
+    experimentMode: string;
+    judgingMode: string;
+    interactionMode: string;
+    taskSummary: string;
+    complexity: string;
+    clarity: string;
+    repoType: string;
+    tags: string[];
+    baseCommit: string | null;
+    orchestrator: { agent: string; model: string; effortRaw?: string };
+    hasSensitiveArtifacts: boolean;
+    createdAt: string;
+  };
+  runs: Array<{
+    id: string;
+    label: string;
+    harness: string;
+    rawModelId: string;
+    canonicalModelId: string;
+    effortRaw: string;
+    effortTier: string;
+    telemetryTier: string;
+    status: string;
+    purity: 'clean' | 'partial-leak' | 'tainted';
+    purityNote?: string;
+    billingMode: string;
+    commitSha?: string;
+    wallClockSec?: number;
+    modelDurationSec?: number;
+    reasoningTokens?: number;
+    outputTokens?: number;
+    reportedCostUsd?: number;
+    estimatedCostUsd: number | null;
+    turnCount?: number;
+    toolCallCount?: number;
+    toolErrorCount?: number;
+    thinkChars?: number;
+    thinkBlockCount?: number;
+    avgThinkChars?: number;
+    peakThinkChars?: number;
+    filesChanged?: number;
+    additions?: number;
+    deletions?: number;
+    hardChecks?: {
+      buildPass?: boolean | null;
+      testsPass?: boolean | null;
+      lintPass?: boolean | null;
+      typecheckPass?: boolean | null;
+      rulesCompliant?: boolean | null;
+    };
+    artifactFlags: {
+      hasThinking: boolean;
+      hasDiffSummary: boolean;
+      hasDiffPatch: boolean;
+      hasPrompt: boolean;
+      attachmentCount: number;
+    };
+  }>;
+  evaluations: Array<{
+    id: string;
+    isPrimary: boolean;
+    kind: string;
+    judge: { agent: string; model: string; effortRaw?: string };
+    judgingMode: string;
+    summaryMarkdown: string | null;
+    decisionMatrix: Array<{
+      dimension: string;
+      cells: Record<string, { text: string; warn?: boolean }>;
+    }>;
+    topicHeatmap: {
+      topics: string[];
+      counts: Record<string, number[]>;
+    } | null;
+    runScores: Array<{
+      runId: string;
+      totalScore: number;
+      grade: string;
+      rank: number;
+      dimensionScores: Record<string, number>;
+      subtitle?: string;
+      pros: string[];
+      cons: string[];
+      calibrationNote?: string;
+    }>;
+    createdAt: string;
+  }>;
+  rubricDimensions?: Array<{
+    id: string;
+    labelZh: string;
+    labelEn: string;
+    weight: number;
+  }>;
+}
