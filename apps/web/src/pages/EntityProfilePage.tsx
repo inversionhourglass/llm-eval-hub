@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import type { EChartsOption } from 'echarts';
@@ -7,7 +7,16 @@ import { EChart } from '../components/EChart.js';
 import { apiJson, type HarnessCapItem, type LeaderboardRow } from '../lib/api.js';
 
 interface ProfilesDirectory {
-  models: Array<{ id: string; runCount: number; experimentCount: number; harnessCount: number; avgScore: number }>;
+  mergeProviders: boolean;
+  models: Array<{
+    id: string;
+    provider: string | null;
+    providers: string[];
+    runCount: number;
+    experimentCount: number;
+    harnessCount: number;
+    avgScore: number;
+  }>;
   harnesses: Array<{
     id: string;
     runCount: number;
@@ -21,7 +30,11 @@ interface ProfilesDirectory {
 interface EntityProfileResponse {
   type: 'model' | 'harness';
   id: string;
+  selectedProvider: string | null;
+  availableProviders: string[];
+  availableDomains: string[];
   radarDomain: string;
+  mergeProviders: boolean;
   capability: HarnessCapItem | null;
   persona: {
     runCount: number;
@@ -36,24 +49,49 @@ interface EntityProfileResponse {
   telemetryDistribution: Record<string, number>;
   domainBreakdown: Array<{ domain: string; runCount: number; experimentCount: number; avgScore: number; minScore: number }>;
   rubricRadar: Array<{ id: string; labelZh: string; labelEn: string; maxWeight: number; avgScore: number; pct: number }>;
+  providerComparison: LeaderboardRow[];
   peerComparison: LeaderboardRow[];
 }
 
 export function EntityProfilePage() {
   const { type, id } = useParams<{ type?: string; id?: string }>();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { t, i18n } = useTranslation();
   const isZh = i18n.language === 'zh-CN';
   const [tab, setTab] = useState<'models' | 'harnesses'>('models');
+  const [mergeProviders, setMergeProviders] = useState(false);
+
+  const selectedProvider = searchParams.get('provider') ?? '';
+  const selectedDomain = searchParams.get('domain') ?? '';
+
+  const updateParam = (key: string, value: string) => {
+    const next = new URLSearchParams(searchParams);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    setSearchParams(next);
+  };
 
   const dirQuery = useQuery({
-    queryKey: ['profiles-dir'],
-    queryFn: () => apiJson<ProfilesDirectory>('/api/analytics/profiles'),
+    queryKey: ['profiles-dir', mergeProviders],
+    queryFn: () =>
+      apiJson<ProfilesDirectory>(
+        `/api/analytics/profiles${mergeProviders ? '?mergeProviders=true' : ''}`,
+      ),
   });
 
   const detailQuery = useQuery({
-    queryKey: ['profile-detail', type, id],
+    queryKey: ['profile-detail', type, id, selectedProvider, selectedDomain, mergeProviders],
     enabled: Boolean(type && id),
-    queryFn: () => apiJson<EntityProfileResponse>(`/api/analytics/entities/${type}/${encodeURIComponent(id ?? '')}`),
+    queryFn: () => {
+      const qs = new URLSearchParams();
+      if (selectedProvider && type === 'model') qs.set('provider', selectedProvider);
+      if (selectedDomain) qs.set('domain', selectedDomain);
+      if (mergeProviders) qs.set('mergeProviders', 'true');
+      const suffix = qs.toString() ? `?${qs.toString()}` : '';
+      return apiJson<EntityProfileResponse>(
+        `/api/analytics/entities/${type}/${encodeURIComponent(id ?? '')}${suffix}`,
+      );
+    },
   });
 
   const radarOption: EChartsOption = useMemo(() => {
@@ -110,20 +148,53 @@ export function EntityProfilePage() {
           <h1 className="text-2xl font-bold text-slate-50">{t('profiles.title')}</h1>
           <p className="mt-1 text-sm text-slate-400">{t('profiles.subtitle')}</p>
         </div>
-        <div className="flex gap-2">
-          <button type="button" onClick={() => setTab('models')} className={`chip-btn ${tab === 'models' ? 'chip-btn-active' : ''}`}>
-            {t('profiles.modelsTab')} ({dirQuery.data?.models.length ?? 0})
-          </button>
-          <button type="button" onClick={() => setTab('harnesses')} className={`chip-btn ${tab === 'harnesses' ? 'chip-btn-active' : ''}`}>
-            {t('profiles.harnessesTab')} ({dirQuery.data?.harnesses.length ?? 0})
-          </button>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex gap-2">
+            <button type="button" onClick={() => setTab('models')} className={`chip-btn ${tab === 'models' ? 'chip-btn-active' : ''}`}>
+              {t('profiles.modelsTab')} ({dirQuery.data?.models.length ?? 0})
+            </button>
+            <button type="button" onClick={() => setTab('harnesses')} className={`chip-btn ${tab === 'harnesses' ? 'chip-btn-active' : ''}`}>
+              {t('profiles.harnessesTab')} ({dirQuery.data?.harnesses.length ?? 0})
+            </button>
+          </div>
+          {tab === 'models' && (
+            <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-200">
+              <input
+                type="checkbox"
+                checked={mergeProviders}
+                onChange={(e) => setMergeProviders(e.target.checked)}
+              />
+              {t('profiles.mergeProviders')}
+            </label>
+          )}
         </div>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {tab === 'models'
             ? (dirQuery.data?.models ?? []).map((m) => (
-                <Link key={m.id} to={`/profiles/model/${encodeURIComponent(m.id)}`} className="panel p-4 hover:border-sky-400/50">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-slate-100">{m.id}</span>
+                <Link
+                  key={`${m.id}::${m.provider ?? 'merged'}`}
+                  to={`/profiles/model/${encodeURIComponent(m.id)}${
+                    m.provider ? `?provider=${encodeURIComponent(m.provider)}` : ''
+                  }`}
+                  className="panel p-4 hover:border-sky-400/50"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-bold text-slate-100">{m.id}</span>
+                      {m.provider && (
+                        <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-[10px] font-medium text-indigo-200">
+                          {m.provider}
+                        </span>
+                      )}
+                      {!m.provider && m.providers.length > 1 && (
+                        <span
+                          title={m.providers.join(', ')}
+                          className="rounded border border-indigo-400/30 bg-indigo-500/15 px-1.5 py-0.5 text-[10px] text-indigo-200"
+                        >
+                          {t('profiles.providersCount', { count: m.providers.length })}
+                        </span>
+                      )}
+                    </div>
                     <span className="text-sm font-bold text-sky-300 tabular-nums">{m.avgScore}</span>
                   </div>
                   <div className="mt-2 text-xs text-slate-400 tabular-nums">
@@ -155,14 +226,69 @@ export function EntityProfilePage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <Link to="/profiles" className="text-xs text-sky-400 hover:underline">← {t('common.back')}</Link>
-          <h1 className="mt-1 text-2xl font-bold text-slate-50">
-            {id}{' '}
+          <h1 className="mt-1 flex flex-wrap items-center gap-2 text-2xl font-bold text-slate-50">
+            <span>{id}</span>
+            {type === 'model' && p?.selectedProvider && (
+              <span className="rounded-full border border-indigo-400/40 bg-indigo-500/20 px-2.5 py-0.5 text-xs font-medium text-indigo-200">
+                {p.selectedProvider}
+              </span>
+            )}
             <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs font-medium text-slate-300">
               {type}
             </span>
           </h1>
         </div>
+        {type === 'harness' && (
+          <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-200">
+            <input
+              type="checkbox"
+              checked={mergeProviders}
+              onChange={(e) => setMergeProviders(e.target.checked)}
+            />
+            {t('profiles.mergeProviders')}
+          </label>
+        )}
       </div>
+
+      {p && type === 'model' && (p.availableProviders.length > 0 || p.availableDomains.length > 1) && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {p.availableProviders.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => updateParam('provider', '')}
+                className={`chip-btn ${!selectedProvider ? 'chip-btn-active' : ''}`}
+              >
+                {t('profiles.allProvidersMerged')}
+              </button>
+              {p.availableProviders.map((pv) => (
+                <button
+                  key={pv}
+                  type="button"
+                  onClick={() => updateParam('provider', pv)}
+                  className={`chip-btn ${selectedProvider.toLowerCase() === pv ? 'chip-btn-active' : ''}`}
+                >
+                  {pv}
+                </button>
+              ))}
+            </div>
+          )}
+          {p.availableDomains.length > 1 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {p.availableDomains.map((dom) => (
+                <button
+                  key={dom}
+                  type="button"
+                  onClick={() => updateParam('domain', dom)}
+                  className={`chip-btn ${p.radarDomain === dom ? 'chip-btn-active' : ''}`}
+                >
+                  {dom}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {p && (
         <>
@@ -199,9 +325,60 @@ export function EntityProfilePage() {
             </div>
           )}
 
+          {type === 'model' && p.providerComparison.length > 0 && (
+            <div className="panel overflow-hidden">
+              <div className="border-b border-slate-800 px-5 py-3 text-sm font-semibold text-slate-100">
+                {t('profiles.providerCompareTitle')} ({p.radarDomain})
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead className="bg-slate-900/80 text-slate-400">
+                    <tr>
+                      <th className="px-4 py-2.5">{t('overview.colEntity')}</th>
+                      <th className="px-4 py-2.5 text-right">Elo</th>
+                      <th className="px-4 py-2.5 text-right">{t('overview.colAvg')}</th>
+                      <th className="px-4 py-2.5 text-right">{t('overview.colFloor')}</th>
+                      <th className="px-4 py-2.5 text-right">{t('overview.colFailRate')}</th>
+                      <th className="px-4 py-2.5 text-right">{t('profiles.toolErrorRate')}</th>
+                      <th className="px-4 py-2.5 text-right">{t('overview.colReasonTok')}</th>
+                      <th className="px-4 py-2.5 text-right">{t('overview.colLatency')}</th>
+                      <th className="px-4 py-2.5 text-right">n</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/80 tabular-nums">
+                    {p.providerComparison.map((row) => {
+                      const active = row.provider !== null && row.provider === selectedProvider.toLowerCase();
+                      return (
+                        <tr
+                          key={row.entityKey}
+                          onClick={() => {
+                            if (row.provider && row.provider !== 'unknown') {
+                              updateParam('provider', row.provider);
+                            }
+                          }}
+                          className={`cursor-pointer hover:bg-sky-500/10 ${active ? 'bg-sky-500/10' : ''}`}
+                        >
+                          <td className="px-4 py-2.5 font-semibold text-slate-100">{row.displayLabel}</td>
+                          <td className="px-4 py-2.5 text-right">{row.elo}</td>
+                          <td className="px-4 py-2.5 text-right">{row.avgScore}</td>
+                          <td className="px-4 py-2.5 text-right">{row.minScore} / {row.p10Score}</td>
+                          <td className="px-4 py-2.5 text-right">{row.failRate}%</td>
+                          <td className="px-4 py-2.5 text-right">{row.toolErrorRate !== null ? `${row.toolErrorRate}%` : '—'}</td>
+                          <td className="px-4 py-2.5 text-right">{row.avgReasoningTokens?.toLocaleString() ?? '—'}</td>
+                          <td className="px-4 py-2.5 text-right">{row.avgModelDurationSec !== null ? `${row.avgModelDurationSec}s` : '—'}</td>
+                          <td className="px-4 py-2.5 text-right">{row.sampleCount}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
           <div className="panel overflow-hidden">
             <div className="border-b border-slate-800 px-5 py-3 text-sm font-semibold text-slate-100">
-              {t('profiles.peerTitle')}
+              {t('profiles.peerTitle')} ({p.radarDomain})
             </div>
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-left text-xs">

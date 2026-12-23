@@ -71,7 +71,7 @@ export function renderExperimentHtml(
       const s = scoreMap.get(r.id);
       return `<tr>
         <td>#${s?.rank ?? '—'}</td>
-        <td><strong>${esc(r.canonicalModelId)}</strong> <span class="badge">${esc(r.effortTier)}</span> <small class="muted">${esc(r.harness)}</small><div class="sub">${esc(s?.subtitle ?? '')}</div></td>
+        <td><strong>${esc(r.canonicalModelId)}</strong>${r.provider ? ` <small class="muted">[${esc(r.provider)}]</small>` : ''} <span class="badge">${esc(r.effortTier)}</span> <small class="muted">${esc(r.harness)}</small><div class="sub">${esc(s?.subtitle ?? '')}</div></td>
         <td><strong>${s?.totalScore ?? '—'}</strong> <span class="badge">${esc(s?.grade ?? '')}</span></td>
         <td>${esc(r.purity)}</td>
         <td>${fmtNum(r.reasoningTokens)}</td>
@@ -96,7 +96,7 @@ export function renderExperimentHtml(
           : '';
       return `<article class="card">
         <div class="card-head">
-          <div><span class="rank">#${s?.rank ?? '—'}</span> <strong>${esc(r.canonicalModelId)}</strong> <span class="badge">${esc(r.effortTier)}</span> <small class="muted">${esc(r.harness)}</small></div>
+          <div><span class="rank">#${s?.rank ?? '—'}</span> <strong>${esc(r.canonicalModelId)}</strong>${r.provider ? ` <small class="muted">[${esc(r.provider)}]</small>` : ''} <span class="badge">${esc(r.effortTier)}</span> <small class="muted">${esc(r.harness)}</small></div>
           <div class="score">${s?.totalScore ?? '—'}<span>/100 · ${esc(s?.grade ?? '')}</span></div>
         </div>
         <div class="dims">${dims}</div>
@@ -195,6 +195,7 @@ export function renderExperimentHtml(
 export interface SummaryExportInput {
   domain: string;
   sliceMode: string;
+  mergeProviders?: boolean;
   experimentCount: number;
   runCount: number;
   leaderboard: LeaderboardEntry[];
@@ -210,12 +211,19 @@ export function renderSummaryHtml(
   const title = isZh
     ? `LLM Eval Hub 汇总报告 — ${summary.domain}`
     : `LLM Eval Hub Summary Report — ${summary.domain}`;
+  const providerModeLabel = summary.mergeProviders
+    ? isZh
+      ? '供应商已合并'
+      : 'providers merged'
+    : isZh
+      ? '按供应商区分'
+      : 'providers separated';
 
   const rows = summary.leaderboard
     .map(
       (e, idx) => `<tr>
       <td>#${idx + 1}</td>
-      <td><strong>${esc(e.displayLabel)}</strong></td>
+      <td><strong>${esc(e.displayLabel)}</strong>${e.providers.length > 1 ? ` <small class="muted">(${e.providers.length} providers)</small>` : ''}</td>
       <td><strong>${e.elo}</strong> <small class="muted">[${e.eloLow}, ${e.eloHigh}]</small></td>
       <td>${e.winRate}%</td>
       <td>${e.avgScore}</td>
@@ -256,7 +264,7 @@ export function renderSummaryHtml(
 <div class="wrap">
   <header class="hero">
     <h1>${esc(title)}</h1>
-    <div class="muted">${esc(summary.sliceMode)} · ${summary.experimentCount} experiments · ${summary.runCount} runs ${summary.filtersSummary ? `· ${esc(summary.filtersSummary)}` : ''}</div>
+    <div class="muted">${esc(summary.sliceMode)} · ${esc(providerModeLabel)} · ${summary.experimentCount} experiments · ${summary.runCount} runs ${summary.filtersSummary ? `· ${esc(summary.filtersSummary)}` : ''}</div>
     <div class="kpis">
       ${spotlight(isZh ? '天花板冠军' : 'Ceiling', summary.recommendations.ceiling)}
       ${spotlight(isZh ? '最稳下限' : 'Most Reliable', summary.recommendations.mostReliable)}

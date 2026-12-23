@@ -47,3 +47,20 @@ export function resolveCanonicalModel(
   const base = lastSlash >= 0 ? trimmedModel.slice(lastSlash + 1) : trimmedModel;
   return base.toLowerCase();
 }
+
+export function resolveCanonicalProvider(
+  rawModelId: string,
+  provider?: string | null,
+): string | null {
+  const trimmedProvider = provider?.trim();
+  if (trimmedProvider) {
+    return trimmedProvider.toLowerCase();
+  }
+  const trimmedModel = rawModelId.trim();
+  const firstSlash = trimmedModel.indexOf('/');
+  if (firstSlash > 0) {
+    const prefix = trimmedModel.slice(0, firstSlash).trim();
+    if (prefix) return prefix.toLowerCase();
+  }
+  return null;
+}

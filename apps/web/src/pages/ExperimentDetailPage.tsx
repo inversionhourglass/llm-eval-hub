@@ -541,7 +541,16 @@ export function ExperimentDetailPage() {
                   <tr key={r.id} className="hover:bg-sky-500/5">
                     <td className="px-3 py-2.5 font-bold text-sky-400">#{s?.rank ?? '—'}</td>
                     <td className="px-3 py-2.5">
-                      <div className="font-semibold text-slate-100">{r.canonicalModelId} <span className="ml-1 rounded bg-indigo-500/20 px-1.5 py-0.5 text-[10px] text-indigo-200">{r.effortTier}</span> <span className="text-[10px] text-slate-400">{r.harness}</span></div>
+                      <div className="font-semibold text-slate-100">
+                        {r.canonicalModelId}
+                        {r.provider && (
+                          <span className="ml-1 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-slate-300">
+                            {r.provider}
+                          </span>
+                        )}
+                        <span className="ml-1 rounded bg-indigo-500/20 px-1.5 py-0.5 text-[10px] text-indigo-200">{r.effortTier}</span>{' '}
+                        <span className="text-[10px] text-slate-400">{r.harness}</span>
+                      </div>
                       <div className="text-[11px] text-slate-400">{s?.subtitle ?? ''}</div>
                     </td>
                     <td className="px-3 py-2.5 text-right">
@@ -675,6 +684,11 @@ export function ExperimentDetailPage() {
                 <div>
                   <span className="mr-2 rounded bg-sky-500/20 px-2 py-0.5 text-xs font-bold text-sky-300">#{s?.rank ?? '—'}</span>
                   <span className="text-lg font-bold text-slate-50">{r.canonicalModelId}</span>
+                  {r.provider && (
+                    <span className="ml-2 rounded-full bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-300">
+                      {r.provider}
+                    </span>
+                  )}
                   <span className="ml-2 rounded-full bg-indigo-500/20 px-2 py-0.5 text-[11px] font-semibold text-indigo-200">{r.effortTier}</span>
                   <span className="ml-2 text-xs text-slate-400">{r.harness} · {r.telemetryTier}</span>
                   {s?.subtitle && <div className="mt-1 text-xs text-slate-400">{s.subtitle}</div>}

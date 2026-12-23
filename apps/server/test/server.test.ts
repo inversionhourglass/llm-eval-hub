@@ -243,4 +243,171 @@ describe('llm-eval-hub server API', () => {
     });
     expect(allowed.status).toBe(200);
   });
+
+  it('separates same canonical model across providers by default and supports opt-in merging and verification', async () => {
+    const provBundle: EvalBundleV1 = {
+      schemaVersion: '1.0',
+      experiment: {
+        title: 'Provider Degradation Check',
+        namespace: 'default',
+        domain: 'backend',
+        experimentMode: 'model-controlled',
+        judgingMode: 'blind',
+        interactionMode: 'zero-touch',
+        taskSummary: 'Compare official vs relay provider on identical task',
+        complexity: 'M',
+        clarity: 'spec-clear',
+        repoType: 'brownfield',
+        tags: ['typescript'],
+        orchestrator: { agent: 'orca', model: 'coord-v1' },
+        createdAt: '2026-12-23T10:00:00.000Z',
+      },
+      runs: [
+        {
+          id: 'glm-zai',
+          label: 'glm-5.4 [zai]',
+          harness: 'pi',
+          provider: 'zai-coding-cn',
+          rawModelId: 'glm-5.4',
+          effortRaw: 'max',
+          telemetryTier: 'L3',
+          status: 'completed',
+          purity: 'clean',
+          humanInterventions: 0,
+          billingMode: 'api',
+          modelDurationSec: 300,
+          reasoningTokens: 20000,
+          toolCallCount: 40,
+          toolErrorCount: 1,
+        },
+        {
+          id: 'glm-or',
+          label: 'glm-5.4 [openrouter]',
+          harness: 'pi',
+          rawModelId: 'openrouter/z-ai/glm-5.4',
+          effortRaw: 'max',
+          telemetryTier: 'L3',
+          status: 'completed',
+          purity: 'clean',
+          humanInterventions: 0,
+          billingMode: 'api',
+          modelDurationSec: 350,
+          reasoningTokens: 8000,
+          toolCallCount: 40,
+          toolErrorCount: 6,
+        },
+      ],
+      evaluations: [
+        {
+          kind: 'llm-judge',
+          isPrimary: true,
+          judge: { agent: 'antigravity', model: 'judge-pro' },
+          judgingMode: 'blind',
+          runScores: [
+            { runId: 'glm-zai', totalScore: 93, dimensionScores: { requirements: 24 }, pros: ['accurate'], cons: [] },
+            { runId: 'glm-or', totalScore: 72, dimensionScores: { requirements: 18 }, pros: ['cheap'], cons: ['degraded'] },
+          ],
+        },
+      ],
+    };
+
+    const ingestRes = await app.request('/api/ingest', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(provBundle),
+    });
+    expect(ingestRes.status).toBe(201);
+
+    // Register alias for openrouter/z-ai/glm-5.4 -> glm-5.4 and recompute (also backfills provider)
+    const aliasRes = await app.request('/api/aliases', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pattern: 'openrouter/z-ai/glm-5.4', canonicalModelId: 'glm-5.4', family: 'glm' }),
+    });
+    expect(aliasRes.status).toBe(201);
+
+    // Simulate legacy null provider row before recompute
+    db.sqlite.prepare("UPDATE runs SET provider = NULL WHERE run_key = 'glm-or'").run();
+    const recompRes = await app.request('/api/aliases/recompute', { method: 'POST' });
+    expect(recompRes.status).toBe(200);
+    const orRow = db.sqlite
+      .prepare("SELECT provider, canonical_model_id FROM runs WHERE run_key = 'glm-or'")
+      .get() as { provider: string | null; canonical_model_id: string };
+    expect(orRow.provider).toBe('openrouter');
+    expect(orRow.canonical_model_id).toBe('glm-5.4');
+
+    // Default overview: separated into 2 rows
+    const defaultOv = (await (
+      await app.request('/api/analytics/overview?domain=backend&sliceMode=same-agent')
+    ).json()) as {
+      mergeProviders: boolean;
+      leaderboard: Array<{ provider: string | null; avgScore: number }>;
+      meta: { availableProviders: string[] };
+    };
+    expect(defaultOv.mergeProviders).toBe(false);
+    expect(defaultOv.leaderboard).toHaveLength(2);
+    expect(defaultOv.leaderboard[0]?.provider).toBe('zai-coding-cn');
+    expect(defaultOv.leaderboard[1]?.provider).toBe('openrouter');
+    expect(defaultOv.meta.availableProviders).toEqual(['openrouter', 'zai-coding-cn']);
+
+    // Opt-in mergeProviders=true: collapses into 1 row
+    const mergedOv = (await (
+      await app.request('/api/analytics/overview?domain=backend&sliceMode=same-agent&mergeProviders=true')
+    ).json()) as {
+      mergeProviders: boolean;
+      leaderboard: Array<{ provider: string | null; providers: string[]; avgScore: number }>;
+    };
+    expect(mergedOv.mergeProviders).toBe(true);
+    expect(mergedOv.leaderboard).toHaveLength(1);
+    expect(mergedOv.leaderboard[0]?.provider).toBeNull();
+    expect(mergedOv.leaderboard[0]?.providers).toEqual(['openrouter', 'zai-coding-cn']);
+    expect(mergedOv.leaderboard[0]?.avgScore).toBe(82.5);
+
+    // Filter by single provider while preserving availableProviders choices
+    const filteredOv = (await (
+      await app.request('/api/analytics/overview?domain=backend&sliceMode=same-agent&provider=zai-coding-cn')
+    ).json()) as {
+      leaderboard: Array<{ provider: string | null }>;
+      meta: { availableProviders: string[] };
+    };
+    expect(filteredOv.leaderboard).toHaveLength(1);
+    expect(filteredOv.leaderboard[0]?.provider).toBe('zai-coding-cn');
+    expect(filteredOv.meta.availableProviders).toEqual(['openrouter', 'zai-coding-cn']);
+
+    // compare-provider slice mode
+    const cmpOv = (await (
+      await app.request('/api/analytics/overview?domain=backend&sliceMode=compare-provider&canonicalModel=glm-5.4')
+    ).json()) as {
+      leaderboard: Array<{ provider: string | null; elo: number }>;
+    };
+    expect(cmpOv.leaderboard).toHaveLength(2);
+    expect(cmpOv.leaderboard[0]?.provider).toBe('zai-coding-cn');
+    expect(cmpOv.leaderboard[0]?.elo).toBeGreaterThan(cmpOv.leaderboard[1]?.elo ?? 0);
+
+    // Profiles directory defaults to separated entries, collapses with ?mergeProviders=true
+    const sepProfiles = (await (await app.request('/api/analytics/profiles')).json()) as {
+      models: Array<{ id: string; provider: string | null }>;
+    };
+    expect(sepProfiles.models).toHaveLength(2);
+
+    const mergedProfiles = (await (
+      await app.request('/api/analytics/profiles?mergeProviders=true')
+    ).json()) as {
+      models: Array<{ id: string; provider: string | null; providers: string[] }>;
+    };
+    expect(mergedProfiles.models).toHaveLength(1);
+    expect(mergedProfiles.models[0]?.providers).toEqual(['openrouter', 'zai-coding-cn']);
+
+    // Entity profile scoped to provider while providerComparison retains both providers
+    const detail = (await (
+      await app.request('/api/analytics/entities/model/glm-5.4?provider=zai-coding-cn')
+    ).json()) as {
+      selectedProvider: string | null;
+      persona: { avgScore: number | null };
+      providerComparison: Array<{ provider: string | null }>;
+    };
+    expect(detail.selectedProvider).toBe('zai-coding-cn');
+    expect(detail.persona.avgScore).toBe(93);
+    expect(detail.providerComparison).toHaveLength(2);
+  });
 });

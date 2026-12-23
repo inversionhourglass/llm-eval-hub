@@ -6,6 +6,8 @@ export interface ParetoPoint {
   entityKey: string;
   displayLabel: string;
   canonicalModelId: string | null;
+  provider: string | null;
+  providers: string[];
   effortTier: string | null;
   harness: string | null;
   elo: number;
@@ -41,6 +43,8 @@ export function computeParetoFrontier(
       entityKey: entry.entityKey,
       displayLabel: entry.displayLabel,
       canonicalModelId: entry.canonicalModelId,
+      provider: entry.provider,
+      providers: entry.providers,
       effortTier: entry.effortTier,
       harness: entry.harness,
       elo: entry.elo,

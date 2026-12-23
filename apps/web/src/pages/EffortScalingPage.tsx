@@ -13,6 +13,8 @@ export function EffortScalingPage() {
   const { t, i18n } = useTranslation();
   const isZh = i18n.language === 'zh-CN';
   const [domain, setDomain] = useState('');
+  const [provider, setProvider] = useState('');
+  const [mergeProviders, setMergeProviders] = useState(false);
   const [yMetric, setYMetric] = useState<'avgScore' | 'avgReasoningTokens' | 'avgModelDurationSec' | 'avgCostUsd'>('avgScore');
 
   const domainsQuery = useQuery({
@@ -21,10 +23,12 @@ export function EffortScalingPage() {
   });
 
   const scalingQuery = useQuery({
-    queryKey: ['effort-scaling', domain],
+    queryKey: ['effort-scaling', domain, provider, mergeProviders],
     queryFn: () => {
       const p = new URLSearchParams();
       if (domain) p.set('domain', domain);
+      if (provider) p.set('provider', provider);
+      if (mergeProviders) p.set('mergeProviders', 'true');
       p.set('purity', 'clean,partial-leak,tainted');
       return apiJson<EffortScalingResponse>(`/api/analytics/effort-scaling?${p.toString()}`);
     },
@@ -34,7 +38,7 @@ export function EffortScalingPage() {
     const series = (scalingQuery.data?.series ?? []).map((s, idx) => {
       const pointByTier = new Map(s.points.map((p) => [p.effortTier, p]));
       return {
-        name: `${s.canonicalModelId} @ ${s.harness}`,
+        name: `${s.canonicalModelId}${s.provider ? ` [${s.provider}]` : ''} @ ${s.harness}`,
         type: 'line' as const,
         smooth: true,
         connectNulls: true,
@@ -81,7 +85,7 @@ export function EffortScalingPage() {
           <h1 className="text-2xl font-bold text-slate-50">{t('effort.title')}</h1>
           <p className="mt-1 text-sm text-slate-400">{t('effort.subtitle')}</p>
         </div>
-        <div className="flex items-center gap-3 text-xs">
+        <div className="flex flex-wrap items-center gap-3 text-xs">
           <select
             className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100"
             value={domain}
@@ -94,6 +98,16 @@ export function EffortScalingPage() {
           </select>
           <select
             className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100"
+            value={provider}
+            onChange={(e) => setProvider(e.target.value)}
+          >
+            <option value="">{t('effort.provider')}: {t('common.all')}</option>
+            {(scalingQuery.data?.meta.availableProviders ?? []).map((pv) => (
+              <option key={pv} value={pv}>{pv}</option>
+            ))}
+          </select>
+          <select
+            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100"
             value={yMetric}
             onChange={(e) => setYMetric(e.target.value as typeof yMetric)}
           >
@@ -102,6 +116,14 @@ export function EffortScalingPage() {
             <option value="avgModelDurationSec">{t('effort.metricModelDur')}</option>
             <option value="avgCostUsd">{t('effort.metricCost')}</option>
           </select>
+          <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-200">
+            <input
+              type="checkbox"
+              checked={mergeProviders}
+              onChange={(e) => setMergeProviders(e.target.checked)}
+            />
+            {t('effort.mergeProviders')}
+          </label>
         </div>
       </div>
 
@@ -109,14 +131,14 @@ export function EffortScalingPage() {
         <div className="space-y-2">
           {scalingQuery.data!.regressions.map((reg, i) => (
             <div
-              key={`${reg.canonicalModelId}-${reg.fromTier}-${reg.toTier}-${i}`}
+              key={`${reg.canonicalModelId}-${reg.provider ?? 'none'}-${reg.harness}-${reg.fromTier}-${reg.toTier}-${i}`}
               className="flex items-center gap-2.5 rounded-xl border border-amber-400/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-100"
             >
               <AlertTriangle className="h-4 w-4 shrink-0 text-amber-300" />
               <div>
                 <span className="font-semibold">{t('effort.regressionTitle')}: </span>
                 {t('effort.regressionDesc', {
-                  model: reg.canonicalModelId,
+                  model: reg.provider ? `${reg.canonicalModelId} [${reg.provider}]` : reg.canonicalModelId,
                   harness: reg.harness,
                   from: reg.fromTier,
                   to: reg.toTier,
@@ -152,6 +174,7 @@ export function EffortScalingPage() {
                 <thead className="bg-slate-900/80 text-slate-400">
                   <tr>
                     <th className="px-4 py-2.5">{t('effort.colModel')}</th>
+                    <th className="px-4 py-2.5">{t('effort.colProvider')}</th>
                     <th className="px-4 py-2.5">{t('effort.colHarness')}</th>
                     <th className="px-4 py-2.5">{t('effort.colTransition')}</th>
                     <th className="px-4 py-2.5 text-right">{t('effort.colPairs')}</th>
@@ -165,8 +188,11 @@ export function EffortScalingPage() {
                 </thead>
                 <tbody className="divide-y divide-slate-800/80 tabular-nums">
                   {transitions.map((tr, idx) => (
-                    <tr key={`${tr.canonicalModelId}-${tr.harness}-${tr.fromTier}-${tr.toTier}-${idx}`}>
+                    <tr key={`${tr.canonicalModelId}-${tr.provider ?? 'none'}-${tr.harness}-${tr.fromTier}-${tr.toTier}-${idx}`}>
                       <td className="px-4 py-2.5 font-semibold text-slate-100">{tr.canonicalModelId}</td>
+                      <td className="px-4 py-2.5 text-slate-300">
+                        {tr.provider ?? (mergeProviders ? t('effort.mergedLabel') : '—')}
+                      </td>
                       <td className="px-4 py-2.5 text-slate-300">{tr.harness}</td>
                       <td className="px-4 py-2.5">
                         <span className="rounded bg-slate-800 px-1.5 py-0.5">{tr.fromTier}</span>

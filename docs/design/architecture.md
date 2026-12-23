@@ -104,24 +104,26 @@ Orchestrators MUST select the closest canonical `domain` and MAY attach `propose
 2. **Absolute & Reliability Track**:
    - Mean, median, floor (`min` / `P10`), fail rate (`score < 75 || status !== 'completed'`), relative margin vs experiment mean, hard-check pass rate, rubric dimension averages.
 3. **Paired Effort Scaling**:
-   - Strictly pairs runs sharing `(experimentId, canonicalModelId, harness)` across distinct `effortTier` values (`none < low < medium < high < max`).
+   - Strictly pairs runs sharing `(experimentId, canonicalModelId, provider, harness)` across distinct `effortTier` values (`none < low < medium < high < max`).
    - Reports `ΔScore`, `ΔModelDurationSec`, `ΔReasoningTokens`, `ΔCostUsd`, `scorePer10kReasoningTokens`, and flags **overthinking regressions** (higher thinking tokens with lower score).
 4. **Pareto Frontier**:
    - Non-dominated points maximizing score/Elo while minimizing latency, cost, or reasoning tokens.
-5. **Three Agent Slice Modes**:
-   - `same-agent`: Lock one harness, compare `(model, effort)` cleanly.
+5. **Four Slice Modes & Default Provider Separation**:
+   - Leaderboards, recommendations, and profiles separate `(canonicalModelId, provider)` by default (`mergeProviders: false`) so provider-level degradation/quantization differences remain visible. Opt-in `mergeProviders: true` aggregates across providers for a macro model view with merged-provider count badges.
+   - `same-agent`: Lock one harness, compare `(model, effort, provider)` cleanly (or `(model, effort)` when `mergeProviders: true`).
    - `compare-harness`: Lock one model, compare `(harness, effort)` impact.
-   - `combined`: Rank full `(model, effort, harness)` combinations for real-world selection.
+   - `compare-provider`: Lock one canonical model, compare `(provider, effort)` to detect degraded relays or endpoints.
+   - `combined`: Rank full `(model, effort, provider, harness)` combinations for real-world selection.
 
 ### 3.8 Anti-Pitfall Foundations
 - **Harness Capability Matrix**: Transparently documents L1/L2/L3 telemetry support per AI Agent so testers know when deep thinking logs are available.
-- **Model Alias Registry**: Normalizes provider-prefixed IDs (e.g., `zai-coding-cn/glm-5.4` → `glm-5.4`) across harnesses, with one-click historical recomputation.
+- **Model Alias Registry**: Normalizes provider-prefixed IDs (e.g., `zai-coding-cn/glm-5.4` → `glm-5.4`) across harnesses while keeping `provider` orthogonal and separated by default, with one-click historical recomputation.
 - **Reference Pricing Table**: Computes `estimatedCostUsd` when subscription-plan runs omit `reportedCostUsd`, tagging `billingMode: 'api' | 'subscription' | 'unknown'`.
 
 ## 4. Web Views (Bilingual `zh-CN` / `en`)
 
-1. **Overview Recommender (`/`)**: Domain-isolated leaderboards, 4 spotlight cards (Ceiling / Most Reliable / Fastest / Best Value), Elo + floor + hard-check table, Pareto scatter, offline summary HTML export.
-2. **Effort Scaling Lab (`/effort-scaling`)**: Paired `none→low→medium→high→max` curves, marginal ROI table, overthinking regression warnings.
-3. **Model & Harness Profiles (`/profiles`, `/profiles/:type/:id`)**: Cross-domain bar chart, domain rubric radar, thinking persona stats, cross-harness table.
+1. **Overview Recommender (`/`)**: Domain-isolated leaderboards, `provider` filter, opt-in `mergeProviders` toggle (default OFF), `compare-provider` slice mode, 4 spotlight cards (Ceiling / Most Reliable / Fastest / Best Value), Elo + floor + hard-check table, Pareto scatter, offline summary HTML export.
+2. **Effort Scaling Lab (`/effort-scaling`)**: Strictly provider-paired `none→low→medium→high→max` curves, `provider` filter & opt-in `mergeProviders` toggle, marginal ROI table, overthinking regression warnings.
+3. **Model & Harness Profiles (`/profiles`, `/profiles/:type/:id`)**: Provider-separated directory by default (opt-in merge toggle), cross-domain bar chart, domain rubric radar, thinking persona stats, cross-provider verification table, cross-harness table.
 4. **Experiment Detail (`/experiments/:id`)**: Purity audit banner, evaluation switcher & human calibration drawer, sortable scoreboard, dual charts, thinking topic heatmap, technical decision matrix, per-run cards (optional diff accordion only when uploaded), side-by-side Thinking Explorer with keyword search, sanitized preview & offline HTML export, artifact purge.
 5. **Admin & Governance (`/admin`)**: Bundle & legacy HTML upload, `domain_proposals` inbox & governance mode toggle, model alias registry, reference pricing editor, storage policy toggles, Harness Capability Matrix.

@@ -10,6 +10,7 @@ export interface AggregationRecord {
   runKey: string;
   canonicalModelId: string;
   rawModelId: string;
+  provider: string | null;
   effortRaw: string;
   effortTier: EffortTier;
   harness: string;
@@ -35,10 +36,16 @@ export interface AggregationRecord {
 
 export type ConfidenceLevel = 'low' | 'medium' | 'high';
 
+export interface AggregationOptions {
+  mergeProviders?: boolean;
+}
+
 export interface LeaderboardEntry {
   entityKey: string;
   displayLabel: string;
   canonicalModelId: string | null;
+  provider: string | null;
+  providers: string[];
   effortTier: EffortTier | null;
   harness: string | null;
   elo: number;
@@ -79,20 +86,38 @@ export interface RecommendationSpotlight {
 }
 
 export function buildEntityIdentity(
-  rec: Pick<AggregationRecord, 'canonicalModelId' | 'effortTier' | 'harness'>,
+  rec: Pick<AggregationRecord, 'canonicalModelId' | 'provider' | 'effortTier' | 'harness'>,
   sliceMode: SliceMode,
+  options: AggregationOptions = {},
 ): {
   entityKey: string;
   displayLabel: string;
   canonicalModelId: string | null;
+  provider: string | null;
   effortTier: EffortTier | null;
   harness: string | null;
 } {
+  const mergeProviders = options.mergeProviders ?? false;
+  const providerKey = rec.provider ?? 'unknown';
+
   if (sliceMode === 'same-agent') {
+    if (!mergeProviders) {
+      return {
+        entityKey: `${rec.canonicalModelId}::${rec.effortTier}::${providerKey}`,
+        displayLabel: rec.provider
+          ? `${rec.canonicalModelId} (${rec.effortTier}) [${rec.provider}]`
+          : `${rec.canonicalModelId} (${rec.effortTier})`,
+        canonicalModelId: rec.canonicalModelId,
+        provider: rec.provider,
+        effortTier: rec.effortTier,
+        harness: null,
+      };
+    }
     return {
       entityKey: `${rec.canonicalModelId}::${rec.effortTier}`,
       displayLabel: `${rec.canonicalModelId} (${rec.effortTier})`,
       canonicalModelId: rec.canonicalModelId,
+      provider: null,
       effortTier: rec.effortTier,
       harness: null,
     };
@@ -102,6 +127,29 @@ export function buildEntityIdentity(
       entityKey: `${rec.harness}::${rec.effortTier}`,
       displayLabel: `${rec.harness} (${rec.effortTier})`,
       canonicalModelId: null,
+      provider: null,
+      effortTier: rec.effortTier,
+      harness: rec.harness,
+    };
+  }
+  if (sliceMode === 'compare-provider') {
+    return {
+      entityKey: `${providerKey}::${rec.effortTier}`,
+      displayLabel: `${providerKey} (${rec.effortTier})`,
+      canonicalModelId: null,
+      provider: rec.provider ?? 'unknown',
+      effortTier: rec.effortTier,
+      harness: null,
+    };
+  }
+  if (!mergeProviders) {
+    return {
+      entityKey: `${rec.canonicalModelId}::${rec.effortTier}::${providerKey}::${rec.harness}`,
+      displayLabel: rec.provider
+        ? `${rec.canonicalModelId} (${rec.effortTier}) [${rec.provider}] @ ${rec.harness}`
+        : `${rec.canonicalModelId} (${rec.effortTier}) @ ${rec.harness}`,
+      canonicalModelId: rec.canonicalModelId,
+      provider: rec.provider,
       effortTier: rec.effortTier,
       harness: rec.harness,
     };
@@ -110,6 +158,7 @@ export function buildEntityIdentity(
     entityKey: `${rec.canonicalModelId}::${rec.effortTier}::${rec.harness}`,
     displayLabel: `${rec.canonicalModelId} (${rec.effortTier}) @ ${rec.harness}`,
     canonicalModelId: rec.canonicalModelId,
+    provider: null,
     effortTier: rec.effortTier,
     harness: rec.harness,
   };
@@ -169,6 +218,7 @@ function evaluateHardChecksPassed(checks: HardChecks | null): boolean | null {
 export function computeLeaderboard(
   records: readonly AggregationRecord[],
   sliceMode: SliceMode,
+  options: AggregationOptions = {},
 ): LeaderboardEntry[] {
   if (records.length === 0) return [];
 
@@ -182,7 +232,7 @@ export function computeLeaderboard(
     arr.push(rec.totalScore);
     expScores.set(rec.experimentId, arr);
 
-    const id = buildEntityIdentity(rec, sliceMode);
+    const id = buildEntityIdentity(rec, sliceMode, options);
     let me = matchExperimentsMap.get(rec.experimentId);
     if (!me) {
       me = { experimentId: rec.experimentId, entries: [] };
@@ -206,7 +256,7 @@ export function computeLeaderboard(
   >();
 
   for (const rec of records) {
-    const identity = buildEntityIdentity(rec, sliceMode);
+    const identity = buildEntityIdentity(rec, sliceMode, options);
     const existing = buckets.get(identity.entityKey);
     if (existing) {
       existing.records.push(rec);
@@ -271,11 +321,16 @@ export function computeLeaderboard(
     }
 
     const bt = btMap.get(identity.entityKey);
+    const providers = [
+      ...new Set(group.map((r) => r.provider).filter((v): v is string => v !== null)),
+    ].sort();
 
     entries.push({
       entityKey: identity.entityKey,
       displayLabel: identity.displayLabel,
       canonicalModelId: identity.canonicalModelId,
+      provider: identity.provider,
+      providers,
       effortTier: identity.effortTier,
       harness: identity.harness,
       elo: bt?.elo ?? 1500,

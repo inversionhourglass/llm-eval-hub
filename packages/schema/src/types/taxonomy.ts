@@ -87,7 +87,12 @@ export type Clarity = z.infer<typeof ClaritySchema>;
 export const RepoTypeSchema = z.enum(['greenfield', 'brownfield', 'non-code']);
 export type RepoType = z.infer<typeof RepoTypeSchema>;
 
-export const SliceModeSchema = z.enum(['same-agent', 'compare-harness', 'combined']);
+export const SliceModeSchema = z.enum([
+  'same-agent',
+  'compare-harness',
+  'compare-provider',
+  'combined',
+]);
 export type SliceMode = z.infer<typeof SliceModeSchema>;
 
 export const ModelAliasSchema = z.object({

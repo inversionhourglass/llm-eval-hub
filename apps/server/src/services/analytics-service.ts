@@ -4,6 +4,7 @@ import {
   computeParetoFrontier,
   computeRecommendations,
   getHarnessCapability,
+  resolveCanonicalProvider,
   type AggregationRecord,
   type EffortTier,
   type HardChecks,
@@ -25,6 +26,8 @@ export interface AnalyticsFilter {
   repoType?: string;
   harness?: string;
   canonicalModel?: string;
+  provider?: string;
+  mergeProviders?: boolean;
   judgeModel?: string;
   judgingMode?: JudgingMode;
   purity?: PurityLevel[];
@@ -48,6 +51,7 @@ interface JoinedRow {
   run_key: string;
   canonical_model_id: string;
   raw_model_id: string;
+  provider: string | null;
   effort_raw: string;
   effort_tier: string;
   harness: string;
@@ -74,7 +78,15 @@ interface JoinedRow {
 function queryJoinedRecords(
   db: HubDatabase,
   filter: AnalyticsFilter,
-): { records: AggregationRecord[]; judgesPresent: string[]; availableTags: string[]; availableHarnesses: string[]; availableModels: string[]; hasTaintedRuns: boolean } {
+): {
+  records: AggregationRecord[];
+  judgesPresent: string[];
+  availableTags: string[];
+  availableHarnesses: string[];
+  availableModels: string[];
+  availableProviders: string[];
+  hasTaintedRuns: boolean;
+} {
   const where: string[] = ['ev.is_primary = 1'];
   const params: Array<string | number> = [];
 
@@ -142,6 +154,7 @@ function queryJoinedRecords(
       r.run_key AS run_key,
       r.canonical_model_id AS canonical_model_id,
       r.raw_model_id AS raw_model_id,
+      r.provider AS provider,
       r.effort_raw AS effort_raw,
       r.effort_tier AS effort_tier,
       r.harness AS harness,
@@ -175,10 +188,12 @@ function queryJoinedRecords(
   const tagSet = new Set<string>();
   const harnessSet = new Set<string>();
   const modelSet = new Set<string>();
+  const providerSet = new Set<string>();
   const judgeSet = new Set<string>();
   let hasTaintedRuns = false;
 
   const filterTags = filter.tags?.map((t) => t.trim().toLowerCase()).filter(Boolean) ?? [];
+  const filterProvider = filter.provider?.trim().toLowerCase() || null;
   const records: AggregationRecord[] = [];
 
   for (const row of rows) {
@@ -186,6 +201,15 @@ function queryJoinedRecords(
     const lowerTags = tags.map((t) => t.toLowerCase());
     if (filterTags.length > 0 && !filterTags.every((ft) => lowerTags.includes(ft))) {
       continue;
+    }
+
+    const provider = resolveCanonicalProvider(row.raw_model_id, row.provider);
+    if (provider !== null) providerSet.add(provider);
+
+    if (filterProvider) {
+      if (filterProvider === 'unknown' ? provider !== null : provider !== filterProvider) {
+        continue;
+      }
     }
 
     for (const t of tags) tagSet.add(t);
@@ -202,6 +226,7 @@ function queryJoinedRecords(
       runKey: row.run_key,
       canonicalModelId: row.canonical_model_id,
       rawModelId: row.raw_model_id,
+      provider,
       effortRaw: row.effort_raw,
       effortTier: row.effort_tier as EffortTier,
       harness: row.harness,
@@ -232,6 +257,7 @@ function queryJoinedRecords(
     availableTags: [...tagSet].sort(),
     availableHarnesses: [...harnessSet].sort(),
     availableModels: [...modelSet].sort(),
+    availableProviders: [...providerSet].sort(),
     hasTaintedRuns,
   };
 }
@@ -239,16 +265,18 @@ function queryJoinedRecords(
 export function getOverviewAnalytics(db: HubDatabase, filter: AnalyticsFilter) {
   const sliceMode: SliceMode = filter.sliceMode ?? 'same-agent';
   const paretoX: ParetoXAxis = filter.paretoX ?? 'modelDurationSec';
+  const mergeProviders = filter.mergeProviders === true;
   const {
     records,
     judgesPresent,
     availableTags,
     availableHarnesses,
     availableModels,
+    availableProviders,
     hasTaintedRuns,
   } = queryJoinedRecords(db, filter);
 
-  const leaderboard = computeLeaderboard(records, sliceMode);
+  const leaderboard = computeLeaderboard(records, sliceMode, { mergeProviders });
   const recommendations = computeRecommendations(leaderboard);
   const pareto = computeParetoFrontier(leaderboard, paretoX, 'avgScore');
   const experimentIds = [...new Set(records.map((r) => r.experimentId))];
@@ -264,6 +292,7 @@ export function getOverviewAnalytics(db: HubDatabase, filter: AnalyticsFilter) {
   return {
     domain: filter.domain ?? 'backend',
     sliceMode,
+    mergeProviders,
     paretoX,
     leaderboard,
     recommendations,
@@ -277,13 +306,14 @@ export function getOverviewAnalytics(db: HubDatabase, filter: AnalyticsFilter) {
       availableTags,
       availableHarnesses,
       availableModels,
+      availableProviders,
       allJudges: allJudgesRows.map((r) => r.judge_model),
       allNamespaces: allNamespacesRows.map((r) => r.namespace),
     },
   };
 }
 
-export function getDomainSummary(db: HubDatabase, namespace?: string) {
+export function getDomainSummary(db: HubDatabase, namespace?: string, mergeProviders = false) {
   const domains = db.listDomains();
   return domains.map((d) => {
     const { records } = queryJoinedRecords(db, {
@@ -292,7 +322,7 @@ export function getDomainSummary(db: HubDatabase, namespace?: string) {
       purity: ['clean', 'partial-leak', 'tainted'],
     });
     const expCount = new Set(records.map((r) => r.experimentId)).size;
-    const lb = computeLeaderboard(records, 'combined');
+    const lb = computeLeaderboard(records, 'combined', { mergeProviders });
     const latest = records[0]?.createdAt ?? null;
     return {
       domain: d,
@@ -305,35 +335,73 @@ export function getDomainSummary(db: HubDatabase, namespace?: string) {
 }
 
 export function getEffortScalingAnalytics(db: HubDatabase, filter: AnalyticsFilter) {
-  const { records, judgesPresent, hasTaintedRuns, availableHarnesses, availableModels } =
-    queryJoinedRecords(db, filter);
-  const scaling = computeEffortScaling(records);
+  const mergeProviders = filter.mergeProviders === true;
+  const {
+    records,
+    judgesPresent,
+    hasTaintedRuns,
+    availableHarnesses,
+    availableModels,
+    availableProviders,
+  } = queryJoinedRecords(db, filter);
+  const scaling = computeEffortScaling(records, { mergeProviders });
   return {
     ...scaling,
+    mergeProviders,
     meta: {
       runCount: records.length,
       judgesPresent,
       hasTaintedRuns,
       availableHarnesses,
       availableModels,
+      availableProviders,
     },
   };
+}
+
+export interface EntityProfileOptions {
+  domain?: string;
+  provider?: string;
+  mergeProviders?: boolean;
 }
 
 export function getEntityProfile(
   db: HubDatabase,
   type: 'model' | 'harness',
   id: string,
-  domain?: string,
+  options: EntityProfileOptions = {},
 ) {
+  const mergeProviders = options.mergeProviders === true;
   const filter: AnalyticsFilter = {
     purity: ['clean', 'partial-leak', 'tainted'],
     ...(type === 'model' ? { canonicalModel: id } : { harness: id }),
   };
-  const { records } = queryJoinedRecords(db, filter);
+  const { records: allRecords } = queryJoinedRecords(db, filter);
+
+  const availableProviders = [
+    ...new Set(allRecords.map((r) => r.provider).filter((v): v is string => v !== null)),
+  ].sort();
+
+  const selectedProvider =
+    type === 'model' ? options.provider?.trim().toLowerCase() || null : null;
+
+  const scopedRecords =
+    type === 'model' && selectedProvider
+      ? allRecords.filter((r) =>
+          selectedProvider === 'unknown' ? r.provider === null : r.provider === selectedProvider,
+        )
+      : allRecords;
+
+  const allByDomainMap = new Map<string, AggregationRecord[]>();
+  for (const r of allRecords) {
+    const list = allByDomainMap.get(r.domain) ?? [];
+    list.push(r);
+    allByDomainMap.set(r.domain, list);
+  }
+  const availableDomains = [...allByDomainMap.keys()].sort();
 
   const byDomainMap = new Map<string, AggregationRecord[]>();
-  for (const r of records) {
+  for (const r of scopedRecords) {
     const list = byDomainMap.get(r.domain) ?? [];
     list.push(r);
     byDomainMap.set(r.domain, list);
@@ -348,11 +416,15 @@ export function getEntityProfile(
       experimentCount: new Set(recs.map((r) => r.experimentId)).size,
       avgScore: Math.round(avgScore * 10) / 10,
       minScore: Math.min(...recs.map((r) => r.totalScore)),
-      avgTurns: avgTurns.length > 0 ? Math.round((avgTurns.reduce((a, b) => a + b, 0) / avgTurns.length) * 10) / 10 : null,
+      avgTurns:
+        avgTurns.length > 0
+          ? Math.round((avgTurns.reduce((a, b) => a + b, 0) / avgTurns.length) * 10) / 10
+          : null,
     };
   });
 
-  const radarDomain = domain ?? domainBreakdown[0]?.domain ?? 'backend';
+  const radarDomain =
+    options.domain ?? domainBreakdown[0]?.domain ?? availableDomains[0] ?? 'backend';
   const radarRecs = byDomainMap.get(radarDomain) ?? [];
   const dimSums = new Map<string, { sum: number; count: number }>();
   for (const r of radarRecs) {
@@ -377,18 +449,18 @@ export function getEntityProfile(
     };
   });
 
-  const turnRecs = records.filter((r) => r.turnCount !== null && r.turnCount > 0);
-  const toolsTotal = records.reduce((s, r) => s + (r.toolCallCount ?? 0), 0);
-  const errorsTotal = records.reduce((s, r) => s + (r.toolErrorCount ?? 0), 0);
-  const thinkRecs = records.filter((r) => r.thinkChars !== null);
-  const peakThinkRecs = records.filter((r) => r.peakThinkChars !== null);
+  const turnRecs = scopedRecords.filter((r) => r.turnCount !== null && r.turnCount > 0);
+  const toolsTotal = scopedRecords.reduce((s, r) => s + (r.toolCallCount ?? 0), 0);
+  const errorsTotal = scopedRecords.reduce((s, r) => s + (r.toolErrorCount ?? 0), 0);
+  const thinkRecs = scopedRecords.filter((r) => r.thinkChars !== null);
+  const peakThinkRecs = scopedRecords.filter((r) => r.peakThinkChars !== null);
 
   const persona = {
-    runCount: records.length,
-    experimentCount: new Set(records.map((r) => r.experimentId)).size,
+    runCount: scopedRecords.length,
+    experimentCount: new Set(scopedRecords.map((r) => r.experimentId)).size,
     avgScore:
-      records.length > 0
-        ? Math.round((records.reduce((s, r) => s + r.totalScore, 0) / records.length) * 10) / 10
+      scopedRecords.length > 0
+        ? Math.round((scopedRecords.reduce((s, r) => s + r.totalScore, 0) / scopedRecords.length) * 10) / 10
         : null,
     avgTurns:
       turnRecs.length > 0
@@ -414,38 +486,107 @@ export function getEntityProfile(
   };
 
   const telemetryDistribution: Record<string, number> = { L1: 0, L2: 0, L3: 0 };
-  for (const r of records) {
+  for (const r of scopedRecords) {
     telemetryDistribution[r.telemetryTier] = (telemetryDistribution[r.telemetryTier] ?? 0) + 1;
   }
 
-  const peerSlice = computeLeaderboard(records, type === 'model' ? 'compare-harness' : 'same-agent');
+  const providerComparison =
+    type === 'model'
+      ? computeLeaderboard(allByDomainMap.get(radarDomain) ?? [], 'compare-provider')
+      : [];
+
+  const peerSlice = computeLeaderboard(
+    byDomainMap.get(radarDomain) ?? [],
+    type === 'model' ? 'compare-harness' : 'same-agent',
+    { mergeProviders },
+  );
 
   return {
     type,
     id,
+    selectedProvider,
+    availableProviders,
+    availableDomains,
     radarDomain,
+    mergeProviders,
     capability: type === 'harness' ? getHarnessCapability(id) ?? null : null,
     persona,
     telemetryDistribution,
     domainBreakdown,
     rubricRadar,
+    providerComparison,
     peerComparison: peerSlice,
-    recentRuns: records.slice(0, 30),
+    recentRuns: scopedRecords.slice(0, 30),
   };
 }
 
-export function listAllProfiles(db: HubDatabase) {
-  const modelRows = db.sqlite
+export function listAllProfiles(db: HubDatabase, options: { mergeProviders?: boolean } = {}) {
+  const mergeProviders = options.mergeProviders === true;
+  const modelRawRows = db.sqlite
     .prepare(`
-      SELECT r.canonical_model_id AS id, COUNT(*) AS run_count, COUNT(DISTINCT r.experiment_id) AS exp_count,
-             COUNT(DISTINCT r.harness) AS harness_count, ROUND(AVG(s.total_score), 1) AS avg_score
+      SELECT r.canonical_model_id, r.raw_model_id, r.provider, r.harness, r.experiment_id, s.total_score
       FROM runs r
       JOIN evaluations ev ON ev.experiment_id = r.experiment_id AND ev.is_primary = 1
       JOIN run_scores s ON s.evaluation_id = ev.id AND s.run_id = r.id
-      GROUP BY r.canonical_model_id
-      ORDER BY avg_score DESC
     `)
-    .all() as Array<Record<string, unknown>>;
+    .all() as Array<{
+    canonical_model_id: string;
+    raw_model_id: string;
+    provider: string | null;
+    harness: string;
+    experiment_id: string;
+    total_score: number;
+  }>;
+
+  const modelBuckets = new Map<
+    string,
+    {
+      id: string;
+      provider: string | null;
+      providers: Set<string>;
+      harnesses: Set<string>;
+      experiments: Set<string>;
+      runCount: number;
+      scoreSum: number;
+    }
+  >();
+
+  for (const row of modelRawRows) {
+    const canonicalProvider = resolveCanonicalProvider(row.raw_model_id, row.provider);
+    const key = mergeProviders
+      ? row.canonical_model_id
+      : `${row.canonical_model_id}\0${canonicalProvider ?? 'unknown'}`;
+    let bucket = modelBuckets.get(key);
+    if (!bucket) {
+      bucket = {
+        id: row.canonical_model_id,
+        provider: mergeProviders ? null : canonicalProvider,
+        providers: new Set<string>(),
+        harnesses: new Set<string>(),
+        experiments: new Set<string>(),
+        runCount: 0,
+        scoreSum: 0,
+      };
+      modelBuckets.set(key, bucket);
+    }
+    if (canonicalProvider !== null) bucket.providers.add(canonicalProvider);
+    bucket.harnesses.add(row.harness);
+    bucket.experiments.add(row.experiment_id);
+    bucket.runCount += 1;
+    bucket.scoreSum += Number(row.total_score);
+  }
+
+  const models = [...modelBuckets.values()]
+    .map((b) => ({
+      id: b.id,
+      provider: b.provider,
+      providers: [...b.providers].sort(),
+      runCount: b.runCount,
+      experimentCount: b.experiments.size,
+      harnessCount: b.harnesses.size,
+      avgScore: Math.round((b.scoreSum / b.runCount) * 10) / 10,
+    }))
+    .sort((a, b) => b.avgScore - a.avgScore || a.id.localeCompare(b.id));
 
   const harnessRows = db.sqlite
     .prepare(`
@@ -460,13 +601,8 @@ export function listAllProfiles(db: HubDatabase) {
     .all() as Array<Record<string, unknown>>;
 
   return {
-    models: modelRows.map((r) => ({
-      id: String(r.id),
-      runCount: Number(r.run_count),
-      experimentCount: Number(r.exp_count),
-      harnessCount: Number(r.harness_count),
-      avgScore: Number(r.avg_score),
-    })),
+    mergeProviders,
+    models,
     harnesses: harnessRows.map((r) => ({
       id: String(r.id),
       runCount: Number(r.run_count),

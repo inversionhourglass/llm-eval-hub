@@ -11,8 +11,13 @@ export interface EffortTierPoint {
   avgCostUsd: number | null;
 }
 
+export interface EffortScalingOptions {
+  mergeProviders?: boolean;
+}
+
 export interface EffortTransition {
   canonicalModelId: string;
+  provider: string | null;
   harness: string;
   fromTier: EffortTier;
   toTier: EffortTier;
@@ -27,6 +32,8 @@ export interface EffortTransition {
 
 export interface ModelEffortSeries {
   canonicalModelId: string;
+  provider: string | null;
+  providers: string[];
   harness: string;
   points: EffortTierPoint[];
   transitions: EffortTransition[];
@@ -47,12 +54,17 @@ function tierIndex(tier: EffortTier): number {
   return EFFORT_TIER_ORDER.indexOf(tier);
 }
 
-export function computeEffortScaling(records: readonly AggregationRecord[]): EffortScalingResult {
-  // Strictly pair within (experimentId, canonicalModelId, harness) having >= 2 distinct ordered tiers
+export function computeEffortScaling(
+  records: readonly AggregationRecord[],
+  options: EffortScalingOptions = {},
+): EffortScalingResult {
+  const mergeProviders = options.mergeProviders ?? false;
+
+  // Strictly pair within (experimentId, canonicalModelId, provider, harness) having >= 2 distinct ordered tiers
   const expGroups = new Map<string, AggregationRecord[]>();
   for (const rec of records) {
     if (tierIndex(rec.effortTier) < 0) continue;
-    const key = `${rec.experimentId}\0${rec.canonicalModelId}\0${rec.harness}`;
+    const key = `${rec.experimentId}\0${rec.canonicalModelId}\0${rec.provider ?? ''}\0${rec.harness}`;
     const arr = expGroups.get(key) ?? [];
     arr.push(rec);
     expGroups.set(key, arr);
@@ -60,9 +72,20 @@ export function computeEffortScaling(records: readonly AggregationRecord[]): Eff
 
   const pairedExpIds = new Set<string>();
   const modelHarnessTiers = new Map<string, Map<EffortTier, AggregationRecord[]>>();
+  const seriesMeta = new Map<
+    string,
+    { canonicalModelId: string; provider: string | null; harness: string }
+  >();
   const transitionPairs = new Map<
     string,
-    Array<{ from: AggregationRecord; to: AggregationRecord; canonicalModelId: string; harness: string }>
+    Array<{
+      from: AggregationRecord;
+      to: AggregationRecord;
+      seriesKey: string;
+      canonicalModelId: string;
+      provider: string | null;
+      harness: string;
+    }>
   >();
 
   for (const group of expGroups.values()) {
@@ -78,33 +101,47 @@ export function computeEffortScaling(records: readonly AggregationRecord[]): Eff
     if (!first) continue;
     pairedExpIds.add(first.experimentId);
 
-    const mhKey = `${first.canonicalModelId}\0${first.harness}`;
-    const tierBucket = modelHarnessTiers.get(mhKey) ?? new Map<EffortTier, AggregationRecord[]>();
+    const seriesProvider = mergeProviders ? null : first.provider;
+    const seriesKey = mergeProviders
+      ? `${first.canonicalModelId}\0\0${first.harness}`
+      : `${first.canonicalModelId}\0${first.provider ?? ''}\0${first.harness}`;
+
+    if (!seriesMeta.has(seriesKey)) {
+      seriesMeta.set(seriesKey, {
+        canonicalModelId: first.canonicalModelId,
+        provider: seriesProvider,
+        harness: first.harness,
+      });
+    }
+
+    const tierBucket = modelHarnessTiers.get(seriesKey) ?? new Map<EffortTier, AggregationRecord[]>();
     for (const [tier, rec] of byTier.entries()) {
       const list = tierBucket.get(tier) ?? [];
       list.push(rec);
       tierBucket.set(tier, list);
     }
-    modelHarnessTiers.set(mhKey, tierBucket);
+    modelHarnessTiers.set(seriesKey, tierBucket);
 
     const ordered = [...byTier.entries()].sort((a, b) => tierIndex(a[0]) - tierIndex(b[0]));
     for (let i = 0; i < ordered.length - 1; i += 1) {
       const fromPair = ordered[i];
       const toPair = ordered[i + 1];
       if (!fromPair || !toPair) continue;
-      const tKey = `${first.canonicalModelId}\0${first.harness}\0${fromPair[0]}\0${toPair[0]}`;
+      const tKey = `${seriesKey}\0${fromPair[0]}\0${toPair[0]}`;
       const list = transitionPairs.get(tKey) ?? [];
       list.push({
         from: fromPair[1],
         to: toPair[1],
+        seriesKey,
         canonicalModelId: first.canonicalModelId,
+        provider: seriesProvider,
         harness: first.harness,
       });
       transitionPairs.set(tKey, list);
     }
   }
 
-  const transitionsByMh = new Map<string, EffortTransition[]>();
+  const transitionsBySeries = new Map<string, EffortTransition[]>();
   const regressions: EffortTransition[] = [];
 
   for (const list of transitionPairs.values()) {
@@ -141,6 +178,7 @@ export function computeEffortScaling(records: readonly AggregationRecord[]): Eff
 
     const transition: EffortTransition = {
       canonicalModelId: head.canonicalModelId,
+      provider: head.provider,
       harness: head.harness,
       fromTier: head.from.effortTier,
       toTier: head.to.effortTier,
@@ -153,20 +191,24 @@ export function computeEffortScaling(records: readonly AggregationRecord[]): Eff
       isOverthinkingRegression,
     };
 
-    const mhKey = `${head.canonicalModelId}\0${head.harness}`;
-    const arr = transitionsByMh.get(mhKey) ?? [];
+    const arr = transitionsBySeries.get(head.seriesKey) ?? [];
     arr.push(transition);
-    transitionsByMh.set(mhKey, arr);
+    transitionsBySeries.set(head.seriesKey, arr);
 
     if (isOverthinkingRegression) regressions.push(transition);
   }
 
   const series: ModelEffortSeries[] = [];
-  for (const [mhKey, tierMap] of modelHarnessTiers.entries()) {
-    const [canonicalModelId = '', harness = ''] = mhKey.split('\0');
+  for (const [seriesKey, tierMap] of modelHarnessTiers.entries()) {
+    const meta = seriesMeta.get(seriesKey);
+    if (!meta) continue;
+    const providerSet = new Set<string>();
     const points: EffortTierPoint[] = [...tierMap.entries()]
       .sort((a, b) => tierIndex(a[0]) - tierIndex(b[0]))
       .map(([effortTier, recs]) => {
+        for (const r of recs) {
+          if (r.provider !== null) providerSet.add(r.provider);
+        }
         const scores = recs.map((r) => r.totalScore);
         const mDur = recs
           .map((r) => r.modelDurationSec)
@@ -189,15 +231,24 @@ export function computeEffortScaling(records: readonly AggregationRecord[]): Eff
         };
       });
 
-    const transitions = (transitionsByMh.get(mhKey) ?? []).sort(
+    const transitions = (transitionsBySeries.get(seriesKey) ?? []).sort(
       (a, b) => tierIndex(a.fromTier) - tierIndex(b.fromTier),
     );
-    series.push({ canonicalModelId, harness, points, transitions });
+    series.push({
+      canonicalModelId: meta.canonicalModelId,
+      provider: meta.provider,
+      providers: [...providerSet].sort(),
+      harness: meta.harness,
+      points,
+      transitions,
+    });
   }
 
   series.sort(
     (a, b) =>
-      a.canonicalModelId.localeCompare(b.canonicalModelId) || a.harness.localeCompare(b.harness),
+      a.canonicalModelId.localeCompare(b.canonicalModelId) ||
+      (a.provider ?? '').localeCompare(b.provider ?? '') ||
+      a.harness.localeCompare(b.harness),
   );
 
   return {

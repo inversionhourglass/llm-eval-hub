@@ -18,9 +18,11 @@ export function OverviewRecommenderPage() {
   const isZh = i18n.language === 'zh-CN';
 
   const [domain, setDomain] = useState('backend');
-  const [sliceMode, setSliceMode] = useState<'same-agent' | 'compare-harness' | 'combined'>('same-agent');
+  const [sliceMode, setSliceMode] = useState<'same-agent' | 'compare-harness' | 'compare-provider' | 'combined'>('same-agent');
   const [harness, setHarness] = useState('');
   const [canonicalModel, setCanonicalModel] = useState('');
+  const [provider, setProvider] = useState('');
+  const [mergeProviders, setMergeProviders] = useState(false);
   const [judgeModel, setJudgeModel] = useState('');
   const [purityMode, setPurityMode] = useState<'clean' | 'clean,partial-leak' | 'clean,partial-leak,tainted'>('clean,partial-leak');
   const [blindOnly, setBlindOnly] = useState(false);
@@ -28,8 +30,11 @@ export function OverviewRecommenderPage() {
   const [paretoX, setParetoX] = useState<'modelDurationSec' | 'wallClockSec' | 'costUsd' | 'reasoningTokens'>('modelDurationSec');
 
   const domainSummaryQuery = useQuery({
-    queryKey: ['domain-summary'],
-    queryFn: () => apiJson<DomainSummaryItem[]>('/api/analytics/domain-summary'),
+    queryKey: ['domain-summary', mergeProviders],
+    queryFn: () =>
+      apiJson<DomainSummaryItem[]>(
+        `/api/analytics/domain-summary${mergeProviders ? '?mergeProviders=true' : ''}`,
+      ),
   });
 
   const queryParams = useMemo(() => {
@@ -40,11 +45,13 @@ export function OverviewRecommenderPage() {
     p.set('paretoX', paretoX);
     if (harness) p.set('harness', harness);
     if (canonicalModel) p.set('canonicalModel', canonicalModel);
+    if (provider) p.set('provider', provider);
+    if (mergeProviders) p.set('mergeProviders', 'true');
     if (judgeModel) p.set('judgeModel', judgeModel);
     if (blindOnly) p.set('judgingMode', 'blind');
     if (selectedTags.length > 0) p.set('tags', selectedTags.join(','));
     return p.toString();
-  }, [domain, sliceMode, purityMode, paretoX, harness, canonicalModel, judgeModel, blindOnly, selectedTags]);
+  }, [domain, sliceMode, purityMode, paretoX, harness, canonicalModel, provider, mergeProviders, judgeModel, blindOnly, selectedTags]);
 
   const overviewQuery = useQuery({
     queryKey: ['overview', queryParams],
@@ -213,91 +220,121 @@ export function OverviewRecommenderPage() {
       </div>
 
       {/* Multi-dimensional filters */}
-      <div className="panel grid gap-3 p-4 md:grid-cols-2 lg:grid-cols-6">
-        <label className="text-xs text-slate-400">
-          {t('overview.sliceMode')}
-          <select
-            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
-            value={sliceMode}
-            onChange={(e) => setSliceMode(e.target.value as typeof sliceMode)}
+      <div className="panel space-y-3 p-4">
+        <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-6">
+          <label className="text-xs text-slate-400">
+            {t('overview.sliceMode')}
+            <select
+              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
+              value={sliceMode}
+              onChange={(e) => setSliceMode(e.target.value as typeof sliceMode)}
+            >
+              <option value="same-agent">{t('overview.sliceSameAgent')}</option>
+              <option value="compare-harness">{t('overview.sliceCompareHarness')}</option>
+              <option value="compare-provider">{t('overview.sliceCompareProvider')}</option>
+              <option value="combined">{t('overview.sliceCombined')}</option>
+            </select>
+          </label>
+          <label className="text-xs text-slate-400">
+            {t('overview.harness')}
+            <select
+              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
+              value={harness}
+              onChange={(e) => setHarness(e.target.value)}
+            >
+              <option value="">{t('common.all')}</option>
+              {(overview?.meta.availableHarnesses ?? []).map((h) => (
+                <option key={h} value={h}>{h}</option>
+              ))}
+            </select>
+          </label>
+          <label className="text-xs text-slate-400">
+            {t('overview.model')}
+            <select
+              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
+              value={canonicalModel}
+              onChange={(e) => setCanonicalModel(e.target.value)}
+            >
+              <option value="">{t('common.all')}</option>
+              {(overview?.meta.availableModels ?? []).map((m) => (
+                <option key={m} value={m}>{m}</option>
+              ))}
+            </select>
+          </label>
+          <label className="text-xs text-slate-400">
+            {t('overview.provider')}
+            <select
+              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
+              value={provider}
+              onChange={(e) => setProvider(e.target.value)}
+            >
+              <option value="">{t('common.all')}</option>
+              {(overview?.meta.availableProviders ?? []).map((pv) => (
+                <option key={pv} value={pv}>{pv}</option>
+              ))}
+            </select>
+          </label>
+          <label className="text-xs text-slate-400">
+            {t('overview.judge')}
+            <select
+              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
+              value={judgeModel}
+              onChange={(e) => setJudgeModel(e.target.value)}
+            >
+              <option value="">{t('common.all')}</option>
+              {(overview?.meta.allJudges ?? []).map((j) => (
+                <option key={j} value={j}>{j}</option>
+              ))}
+            </select>
+          </label>
+          <label className="text-xs text-slate-400">
+            {t('overview.purity')}
+            <select
+              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
+              value={purityMode}
+              onChange={(e) => setPurityMode(e.target.value as typeof purityMode)}
+            >
+              <option value="clean">{t('overview.purityCleanOnly')}</option>
+              <option value="clean,partial-leak">{t('overview.purityIncludePartial')}</option>
+              <option value="clean,partial-leak,tainted">{t('overview.purityAll')}</option>
+            </select>
+          </label>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5 border-t border-slate-800/80 pt-3">
+          <label
+            className={`flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-200 ${
+              sliceMode === 'compare-provider' ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'
+            }`}
           >
-            <option value="same-agent">{t('overview.sliceSameAgent')}</option>
-            <option value="compare-harness">{t('overview.sliceCompareHarness')}</option>
-            <option value="combined">{t('overview.sliceCombined')}</option>
-          </select>
-        </label>
-        <label className="text-xs text-slate-400">
-          {t('overview.harness')}
-          <select
-            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
-            value={harness}
-            onChange={(e) => setHarness(e.target.value)}
-          >
-            <option value="">{t('common.all')}</option>
-            {(overview?.meta.availableHarnesses ?? []).map((h) => (
-              <option key={h} value={h}>{h}</option>
-            ))}
-          </select>
-        </label>
-        <label className="text-xs text-slate-400">
-          {t('overview.model')}
-          <select
-            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
-            value={canonicalModel}
-            onChange={(e) => setCanonicalModel(e.target.value)}
-          >
-            <option value="">{t('common.all')}</option>
-            {(overview?.meta.availableModels ?? []).map((m) => (
-              <option key={m} value={m}>{m}</option>
-            ))}
-          </select>
-        </label>
-        <label className="text-xs text-slate-400">
-          {t('overview.judge')}
-          <select
-            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
-            value={judgeModel}
-            onChange={(e) => setJudgeModel(e.target.value)}
-          >
-            <option value="">{t('common.all')}</option>
-            {(overview?.meta.allJudges ?? []).map((j) => (
-              <option key={j} value={j}>{j}</option>
-            ))}
-          </select>
-        </label>
-        <label className="text-xs text-slate-400">
-          {t('overview.purity')}
-          <select
-            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
-            value={purityMode}
-            onChange={(e) => setPurityMode(e.target.value as typeof purityMode)}
-          >
-            <option value="clean">{t('overview.purityCleanOnly')}</option>
-            <option value="clean,partial-leak">{t('overview.purityIncludePartial')}</option>
-            <option value="clean,partial-leak,tainted">{t('overview.purityAll')}</option>
-          </select>
-        </label>
-        <div className="flex items-end">
+            <input
+              type="checkbox"
+              disabled={sliceMode === 'compare-provider'}
+              checked={mergeProviders && sliceMode !== 'compare-provider'}
+              onChange={(e) => setMergeProviders(e.target.checked)}
+            />
+            {t('overview.mergeProviders')}
+          </label>
           <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-200">
             <input type="checkbox" checked={blindOnly} onChange={(e) => setBlindOnly(e.target.checked)} />
             {t('overview.blindOnly')}
           </label>
+          {(overview?.meta.availableTags ?? []).length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 pl-1">
+              <span className="mr-1 text-xs text-slate-400">{t('overview.tags')}:</span>
+              {overview!.meta.availableTags.map((tag) => (
+                <button
+                  key={tag}
+                  type="button"
+                  onClick={() => toggleTag(tag)}
+                  className={`chip-btn ${selectedTags.includes(tag) ? 'chip-btn-active' : ''}`}
+                >
+                  #{tag}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
-        {(overview?.meta.availableTags ?? []).length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 pt-1 lg:col-span-6">
-            <span className="mr-1 text-xs text-slate-400">{t('overview.tags')}:</span>
-            {overview!.meta.availableTags.map((tag) => (
-              <button
-                key={tag}
-                type="button"
-                onClick={() => toggleTag(tag)}
-                className={`chip-btn ${selectedTags.includes(tag) ? 'chip-btn-active' : ''}`}
-              >
-                #{tag}
-              </button>
-            ))}
-          </div>
-        )}
       </div>
 
       {/* Transparency banners */}
@@ -394,23 +431,42 @@ export function OverviewRecommenderPage() {
                     <tr key={row.entityKey} className="hover:bg-sky-500/5">
                       <td className="px-3 py-2.5 font-semibold text-sky-400 tabular-nums">#{idx + 1}</td>
                       <td className="px-3 py-2.5">
-                        {row.canonicalModelId ? (
-                          <Link
-                            to={`/profiles/model/${encodeURIComponent(row.canonicalModelId)}`}
-                            className="font-semibold text-slate-100 hover:text-sky-300"
-                          >
-                            {row.displayLabel}
-                          </Link>
-                        ) : row.harness ? (
-                          <Link
-                            to={`/profiles/harness/${encodeURIComponent(row.harness)}`}
-                            className="font-semibold text-slate-100 hover:text-sky-300"
-                          >
-                            {row.displayLabel}
-                          </Link>
-                        ) : (
-                          <span className="font-semibold text-slate-100">{row.displayLabel}</span>
-                        )}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {row.canonicalModelId ? (
+                            <Link
+                              to={`/profiles/model/${encodeURIComponent(row.canonicalModelId)}${
+                                row.provider ? `?provider=${encodeURIComponent(row.provider)}` : ''
+                              }`}
+                              className="font-semibold text-slate-100 hover:text-sky-300"
+                            >
+                              {row.displayLabel}
+                            </Link>
+                          ) : row.harness ? (
+                            <Link
+                              to={`/profiles/harness/${encodeURIComponent(row.harness)}`}
+                              className="font-semibold text-slate-100 hover:text-sky-300"
+                            >
+                              {row.displayLabel}
+                            </Link>
+                          ) : sliceMode === 'compare-provider' && canonicalModel && row.provider ? (
+                            <Link
+                              to={`/profiles/model/${encodeURIComponent(canonicalModel)}?provider=${encodeURIComponent(row.provider)}`}
+                              className="font-semibold text-slate-100 hover:text-sky-300"
+                            >
+                              {row.displayLabel}
+                            </Link>
+                          ) : (
+                            <span className="font-semibold text-slate-100">{row.displayLabel}</span>
+                          )}
+                          {row.providers.length > 1 && (
+                            <span
+                              title={row.providers.join(', ')}
+                              className="rounded-full border border-indigo-400/30 bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-medium text-indigo-200 whitespace-nowrap"
+                            >
+                              {t('overview.mergedProvidersBadge', { count: row.providers.length })}
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="px-3 py-2.5 text-right tabular-nums">
                         <span className="font-bold text-slate-50">{row.elo}</span>

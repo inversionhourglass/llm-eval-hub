@@ -78,6 +78,8 @@ function parseAnalyticsFilter(query: Record<string, string | undefined>): Analyt
     repoType: query.repoType || undefined,
     harness: query.harness || undefined,
     canonicalModel: query.canonicalModel || undefined,
+    provider: query.provider || undefined,
+    mergeProviders: query.mergeProviders === 'true' || query.mergeProviders === '1',
     judgeModel: query.judgeModel || undefined,
     judgingMode:
       query.judgingMode === 'blind' || query.judgingMode === 'open'
@@ -87,6 +89,7 @@ function parseAnalyticsFilter(query: Record<string, string | undefined>): Analyt
     sliceMode:
       query.sliceMode === 'same-agent' ||
       query.sliceMode === 'compare-harness' ||
+      query.sliceMode === 'compare-provider' ||
       query.sliceMode === 'combined'
         ? (query.sliceMode as SliceMode)
         : undefined,
@@ -368,7 +371,7 @@ export function createApp({ db, artifactStore, apiToken, webDistDir, version }: 
           (SELECT COUNT(*) FROM runs r WHERE r.experiment_id = e.id) AS run_count,
           (SELECT COUNT(*) FROM evaluations ev WHERE ev.experiment_id = e.id) AS evaluation_count,
           (SELECT ev.judge_model FROM evaluations ev WHERE ev.experiment_id = e.id AND ev.is_primary = 1 LIMIT 1) AS primary_judge,
-          (SELECT r.canonical_model_id || ' (' || r.effort_tier || ')' FROM evaluations ev
+          (SELECT r.canonical_model_id || ' (' || r.effort_tier || ')' || CASE WHEN r.provider IS NOT NULL AND r.provider != '' THEN ' [' || r.provider || ']' ELSE '' END FROM evaluations ev
             JOIN run_scores s ON s.evaluation_id = ev.id
             JOIN runs r ON r.id = s.run_id
             WHERE ev.experiment_id = e.id AND ev.is_primary = 1
@@ -614,7 +617,8 @@ export function createApp({ db, artifactStore, apiToken, webDistDir, version }: 
   });
 
   app.get('/api/analytics/domain-summary', (c) => {
-    return c.json(getDomainSummary(db, c.req.query('namespace') || undefined));
+    const mergeProviders = c.req.query('mergeProviders') === 'true' || c.req.query('mergeProviders') === '1';
+    return c.json(getDomainSummary(db, c.req.query('namespace') || undefined, mergeProviders));
   });
 
   app.get('/api/analytics/effort-scaling', (c) => {
@@ -622,14 +626,24 @@ export function createApp({ db, artifactStore, apiToken, webDistDir, version }: 
     return c.json(getEffortScalingAnalytics(db, filter));
   });
 
-  app.get('/api/analytics/profiles', (c) => c.json(listAllProfiles(db)));
+  app.get('/api/analytics/profiles', (c) => {
+    const mergeProviders = c.req.query('mergeProviders') === 'true' || c.req.query('mergeProviders') === '1';
+    return c.json(listAllProfiles(db, { mergeProviders }));
+  });
 
   app.get('/api/analytics/entities/:type/:id', (c) => {
     const type = c.req.param('type');
     if (type !== 'model' && type !== 'harness') {
       return c.json({ error: 'Entity type must be "model" or "harness"' }, 400);
     }
-    return c.json(getEntityProfile(db, type, c.req.param('id'), c.req.query('domain') || undefined));
+    const mergeProviders = c.req.query('mergeProviders') === 'true' || c.req.query('mergeProviders') === '1';
+    return c.json(
+      getEntityProfile(db, type, c.req.param('id'), {
+        domain: c.req.query('domain') || undefined,
+        provider: c.req.query('provider') || undefined,
+        mergeProviders,
+      }),
+    );
   });
 
   // Taxonomy & governance inbox
@@ -852,14 +866,19 @@ export function createApp({ db, artifactStore, apiToken, webDistDir, version }: 
     if (!filter.domain) filter.domain = 'backend';
     const lang = c.req.query('lang') === 'en' ? 'en' : 'zh-CN';
     const overview = getOverviewAnalytics(db, filter);
+    const filterParts: string[] = [];
+    if (filter.provider) filterParts.push(`provider=${filter.provider}`);
+    filterParts.push(overview.mergeProviders ? 'providers=merged' : 'providers=separated');
     const html = renderSummaryHtml(
       {
         domain: overview.domain,
         sliceMode: overview.sliceMode,
+        mergeProviders: overview.mergeProviders,
         experimentCount: overview.meta.experimentCount,
         runCount: overview.meta.runCount,
         leaderboard: overview.leaderboard,
         recommendations: overview.recommendations,
+        filtersSummary: filterParts.join(' · '),
       },
       { lang },
     );

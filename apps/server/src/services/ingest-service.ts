@@ -5,6 +5,7 @@ import {
   estimateCostUsd,
   normalizeEffortTier,
   resolveCanonicalModel,
+  resolveCanonicalProvider,
   type DomainProposal,
   type EvalBundleV1,
   type RunArtifactFlags,
@@ -200,7 +201,8 @@ export function ingestEvalBundle(
       for (const run of bundle.runs) {
         const dbRunId = makeId('run');
         runDbIdMap.set(run.id, dbRunId);
-        const canonicalModelId = resolveCanonicalModel(run.rawModelId, run.provider, aliases);
+        const canonicalProvider = resolveCanonicalProvider(run.rawModelId, run.provider);
+        const canonicalModelId = resolveCanonicalModel(run.rawModelId, canonicalProvider, aliases);
         const effortTier = run.effortTier ?? normalizeEffortTier(run.effortRaw);
         const estimatedCostUsd =
           run.reportedCostUsd !== undefined && run.reportedCostUsd > 0
@@ -229,7 +231,7 @@ export function ingestEvalBundle(
           run.label,
           run.harness,
           run.harnessVersion ?? null,
-          run.provider ?? null,
+          canonicalProvider,
           run.rawModelId,
           canonicalModelId,
           run.effortRaw,
@@ -364,15 +366,19 @@ export function recomputeAliasesAndCosts(db: HubDatabase): { updatedRuns: number
     .all() as Array<Record<string, unknown>>;
 
   const update = db.sqlite.prepare(
-    'UPDATE runs SET canonical_model_id = ?, estimated_cost_usd = ? WHERE id = ?',
+    'UPDATE runs SET canonical_model_id = ?, provider = ?, estimated_cost_usd = ? WHERE id = ?',
   );
 
   let updatedRuns = 0;
   db.transaction(() => {
     for (const r of rows) {
-      const canonical = resolveCanonicalModel(
+      const canonicalProvider = resolveCanonicalProvider(
         String(r.raw_model_id),
         r.provider === null ? null : String(r.provider),
+      );
+      const canonical = resolveCanonicalModel(
+        String(r.raw_model_id),
+        canonicalProvider,
         aliases,
       );
       const reported = r.reported_cost_usd === null ? null : Number(r.reported_cost_usd);
@@ -388,7 +394,7 @@ export function recomputeAliasesAndCosts(db: HubDatabase): { updatedRuns: number
               },
               pricingMap.get(canonical),
             );
-      update.run(canonical, est, String(r.id));
+      update.run(canonical, canonicalProvider, est, String(r.id));
       updatedRuns += 1;
     }
   });

@@ -36,6 +36,8 @@ export interface LeaderboardRow {
   entityKey: string;
   displayLabel: string;
   canonicalModelId: string | null;
+  provider: string | null;
+  providers: string[];
   effortTier: string | null;
   harness: string | null;
   elo: number;
@@ -70,7 +72,8 @@ export interface LeaderboardRow {
 
 export interface OverviewResponse {
   domain: string;
-  sliceMode: 'same-agent' | 'compare-harness' | 'combined';
+  sliceMode: 'same-agent' | 'compare-harness' | 'compare-provider' | 'combined';
+  mergeProviders: boolean;
   paretoX: 'modelDurationSec' | 'wallClockSec' | 'costUsd' | 'reasoningTokens';
   leaderboard: LeaderboardRow[];
   recommendations: {
@@ -83,6 +86,8 @@ export interface OverviewResponse {
     entityKey: string;
     displayLabel: string;
     canonicalModelId: string | null;
+    provider: string | null;
+    providers: string[];
     effortTier: string | null;
     harness: string | null;
     elo: number;
@@ -100,6 +105,7 @@ export interface OverviewResponse {
     availableTags: string[];
     availableHarnesses: string[];
     availableModels: string[];
+    availableProviders: string[];
     allJudges: string[];
     allNamespaces: string[];
   };
@@ -136,8 +142,11 @@ export interface ExperimentSummaryItem {
 
 export interface EffortScalingResponse {
   pairedExperimentCount: number;
+  mergeProviders: boolean;
   series: Array<{
     canonicalModelId: string;
+    provider: string | null;
+    providers: string[];
     harness: string;
     points: Array<{
       effortTier: string;
@@ -150,6 +159,7 @@ export interface EffortScalingResponse {
     }>;
     transitions: Array<{
       canonicalModelId: string;
+      provider: string | null;
       harness: string;
       fromTier: string;
       toTier: string;
@@ -164,6 +174,7 @@ export interface EffortScalingResponse {
   }>;
   regressions: Array<{
     canonicalModelId: string;
+    provider: string | null;
     harness: string;
     fromTier: string;
     toTier: string;
@@ -175,6 +186,7 @@ export interface EffortScalingResponse {
     runCount: number;
     availableHarnesses: string[];
     availableModels: string[];
+    availableProviders: string[];
   };
 }
 
@@ -230,6 +242,7 @@ export interface ExperimentDetailResponse {
     id: string;
     label: string;
     harness: string;
+    provider?: string;
     rawModelId: string;
     canonicalModelId: string;
     effortRaw: string;

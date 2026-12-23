@@ -6,6 +6,7 @@
 - **Pure Statistical Functions**: Keep all stats pure and deterministic:
   - Bradley-Terry MLE uses weak Bayesian regularization (dummy anchor opponent) to avoid divergence for undefeated/winless entities.
   - Bootstrap 95% confidence intervals use a fixed-seed PRNG (Mulberry32) so tests and snapshots are reproducible.
-  - Paired effort scaling MUST only pair runs sharing `(experimentId, canonicalModelId, harness)` with distinct `effortTier` values.
+  - Paired effort scaling MUST only pair runs sharing `(experimentId, canonicalModelId, provider, harness)` with distinct `effortTier` values.
+  - Default leaderboard and profile aggregation MUST distinguish `(canonicalModelId, provider)`; `mergeProviders: true` is strictly an opt-in aggregation view and never mutates stored `provider` metadata.
 - **Sanitized Export**: `renderExperimentHtml(..., { sanitized: true })` MUST omit `rawPrompt`, `thinkingTurns`, and `diffPatch`.
 - **Verification**: Add Vitest coverage for every schema rule, normalizer edge case, and statistical invariant.

@@ -13,6 +13,7 @@ import {
   normalizeEffortTier,
   renderExperimentHtml,
   resolveCanonicalModel,
+  resolveCanonicalProvider,
   type AggregationRecord,
   type ExperimentDetail,
 } from '../src/index.js';
@@ -120,6 +121,13 @@ describe('Normalizers', () => {
     expect(resolveCanonicalModel('vendor/New-Model', undefined)).toBe('new-model');
   });
 
+  it('resolves canonical providers with fallback prefix parsing', () => {
+    expect(resolveCanonicalProvider('glm-5.4', '  ZAI-Coding-CN  ')).toBe('zai-coding-cn');
+    expect(resolveCanonicalProvider('zhipu/glm-5.4', null)).toBe('zhipu');
+    expect(resolveCanonicalProvider('openrouter/z-ai/glm-5.4', undefined)).toBe('openrouter');
+    expect(resolveCanonicalProvider('glm-5.4', null)).toBeNull();
+  });
+
   it('estimates cost and computes grade', () => {
     const cost = estimateCostUsd(
       { inputTokens: 1_000_000, outputTokens: 500_000, cacheReadTokens: 0, reasoningTokens: 0 },
@@ -183,6 +191,7 @@ describe('Bradley-Terry Elo & Aggregation', () => {
       createdAt: '2026-12-22T00:00:00.000Z',
       canonicalModelId: 'model-x',
       rawModelId: 'model-x',
+      provider: 'zai-coding-cn',
       harness: 'pi',
       telemetryTier: 'L3',
       status: 'completed',
@@ -221,6 +230,92 @@ describe('Bradley-Terry Elo & Aggregation', () => {
     expect(pareto.find((p) => p.effortTier === 'max')?.isParetoOptimal).toBe(false);
     expect(pareto.find((p) => p.effortTier === 'high')?.isParetoOptimal).toBe(true);
     expect(pareto.find((p) => p.effortTier === 'low')?.isParetoOptimal).toBe(true);
+  });
+
+  it('separates providers by default, supports opt-in mergeProviders, and prevents cross-provider effort pairing', () => {
+    const base: AggregationRecord = {
+      experimentId: 'e-prov',
+      experimentTitle: 'Provider Verification',
+      domain: 'backend',
+      createdAt: '2026-12-23T00:00:00.000Z',
+      runKey: 'r',
+      canonicalModelId: 'glm-5.4',
+      rawModelId: 'glm-5.4',
+      provider: 'zai-coding-cn',
+      effortRaw: 'high',
+      effortTier: 'high',
+      harness: 'pi',
+      telemetryTier: 'L3',
+      status: 'completed',
+      purity: 'clean',
+      totalScore: 90,
+      grade: 'A+',
+      dimensionScores: { requirements: 23 },
+      wallClockSec: 600,
+      modelDurationSec: 200,
+      reasoningTokens: 12000,
+      totalTokens: 20000,
+      reportedCostUsd: 0.4,
+      estimatedCostUsd: null,
+      turnCount: 15,
+      toolCallCount: 25,
+      toolErrorCount: 1,
+      thinkChars: 4000,
+      peakThinkChars: 800,
+      hardChecks: { buildPass: true, testsPass: true },
+    };
+
+    const records: AggregationRecord[] = [
+      { ...base, runKey: 'zai-high', provider: 'zai-coding-cn', totalScore: 92, effortTier: 'high', effortRaw: 'high' },
+      { ...base, runKey: 'or-high', provider: 'openrouter', totalScore: 74, effortTier: 'high', effortRaw: 'high' },
+    ];
+
+    // Default: separated by provider
+    const separated = computeLeaderboard(records, 'same-agent');
+    expect(separated).toHaveLength(2);
+    expect(separated[0]?.provider).toBe('zai-coding-cn');
+    expect(separated[0]?.displayLabel).toContain('[zai-coding-cn]');
+    expect(separated[1]?.provider).toBe('openrouter');
+    expect(separated[1]?.displayLabel).toContain('[openrouter]');
+
+    // Opt-in mergeProviders: collapses into 1 row with providers list
+    const merged = computeLeaderboard(records, 'same-agent', { mergeProviders: true });
+    expect(merged).toHaveLength(1);
+    expect(merged[0]?.provider).toBeNull();
+    expect(merged[0]?.providers).toEqual(['openrouter', 'zai-coding-cn']);
+    expect(merged[0]?.avgScore).toBe(83);
+
+    // compare-provider slice mode
+    const compared = computeLeaderboard(records, 'compare-provider');
+    expect(compared).toHaveLength(2);
+    expect(compared[0]?.provider).toBe('zai-coding-cn');
+    expect(compared[0]?.elo).toBeGreaterThan(compared[1]?.elo ?? 0);
+
+    // Effort scaling MUST NEVER cross-pair Provider A low with Provider B high even when mergeProviders=true
+    const crossProviderOnly: AggregationRecord[] = [
+      { ...base, runKey: 'a-low', provider: 'zai-coding-cn', effortTier: 'low', effortRaw: 'low', totalScore: 80 },
+      { ...base, runKey: 'b-high', provider: 'openrouter', effortTier: 'high', effortRaw: 'high', totalScore: 70 },
+    ];
+    expect(computeEffortScaling(crossProviderOnly).pairedExperimentCount).toBe(0);
+    expect(computeEffortScaling(crossProviderOnly, { mergeProviders: true }).pairedExperimentCount).toBe(0);
+
+    // Valid within-provider pairs stay separated by default and merge across providers when opt-in
+    const validPairs: AggregationRecord[] = [
+      { ...base, runKey: 'a-low', provider: 'zai-coding-cn', effortTier: 'low', effortRaw: 'low', totalScore: 82 },
+      { ...base, runKey: 'a-high', provider: 'zai-coding-cn', effortTier: 'high', effortRaw: 'high', totalScore: 92 },
+      { ...base, runKey: 'b-low', provider: 'openrouter', effortTier: 'low', effortRaw: 'low', totalScore: 70 },
+      { ...base, runKey: 'b-high', provider: 'openrouter', effortTier: 'high', effortRaw: 'high', totalScore: 76 },
+    ];
+    const sepScaling = computeEffortScaling(validPairs);
+    expect(sepScaling.pairedExperimentCount).toBe(1);
+    expect(sepScaling.series).toHaveLength(2);
+    expect(sepScaling.series.map((s) => s.provider)).toEqual(['openrouter', 'zai-coding-cn']);
+
+    const mergedScaling = computeEffortScaling(validPairs, { mergeProviders: true });
+    expect(mergedScaling.series).toHaveLength(1);
+    expect(mergedScaling.series[0]?.provider).toBeNull();
+    expect(mergedScaling.series[0]?.providers).toEqual(['openrouter', 'zai-coding-cn']);
+    expect(mergedScaling.series[0]?.transitions[0]?.pairedCount).toBe(2);
   });
 });
 
