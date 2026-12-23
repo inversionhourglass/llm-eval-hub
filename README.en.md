@@ -8,14 +8,18 @@
 
 ## Why `llm-eval-hub`?
 
-Generic public leaderboards rarely answer real-world selection questions for an individual or team:
+Generic public leaderboards are often too broad to answer the real-world question facing individuals and teams: **"For my specific task, which model and thinking effort level should I use?"**
 
-- A single benchmark task is too noisy to judge a model or reasoning level;
-- Different capability domains (backend refactoring, frontend UI, code review, video production) must not be blended into one average;
-- Paired same-task data is required to see whether escalating thinking effort (`low → high → max`) actually pays off;
-- Some subscriptions only work inside official agent harnesses, so you need both **model-controlled** comparisons (same agent) and **harness-controlled** comparisons (same model across agents).
+The reason is simple: actual output quality never depends on the model alone. **Your communication style (prompting habits), codebase complexity, locally installed Skills / MCP servers, and the AI Agent (Harness) you use** all significantly affect results. External scores detached from your real working environment naturally offer limited guidance.
 
-`llm-eval-hub` lets you run comparative experiments inside your actual projects, collect telemetry uniformly, run blind judging by default, and aggregate long-term evidence into an actionable selection dashboard.
+Reliable model selection ultimately comes from **long-term evidence accumulated on your own real tasks**. Yet relying on gut feel while running a single model at a time makes it easy to be misled by lucky runs or recency bias. That is what `llm-eval-hub` is built to solve:
+
+- **Grounded in your real setup**: Run same-task comparisons directly inside your own projects, prompting habits, and local Skills / MCP environment rather than synthetic benchmarks;
+- **Domain-isolated accumulation**: Track different capability domains (backend refactoring, frontend UI, code review, video production, etc.) separately instead of blending them into a single average;
+- **Clear thinking-effort ROI**: Use strictly paired same-task data to see the real gains and overthinking regression points across `low / medium / high / max`;
+- **Separate model vs. agent gains**: Support both controlled model comparisons (same agent and environment) and harness comparisons across subscription-bound agents.
+
+**When should you run a benchmark?** Beyond new model launches or team-wide evaluations, whenever you have **spare quota or subscription credits about to expire**, picking a real task at hand for a quick multi-model / multi-effort blind evaluation is a low-cost way to build **a practical selection radar tailored to you and your team**.
 
 ---
 
