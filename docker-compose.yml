@@ -1,14 +1,15 @@
+# Base prod-safe compose file (no port exposure by default; see .lan.yml / .prod.yml / .dev.yml)
 services:
-  llm-eval-hub:
-    build: .
-    image: llm-eval-hub:local
+  app:
+    image: ${SERVER_IMAGE:-ghcr.io/inversionhourglass/llm-eval-hub:latest}
     container_name: llm-eval-hub
     restart: unless-stopped
-    ports:
-      - "${PORT:-3100}:3100"
+    expose:
+      - "3100"
     environment:
       PORT: "3100"
+      HOST: "0.0.0.0"
       DATA_DIR: "/data"
       HUB_API_TOKEN: "${HUB_API_TOKEN:-}"
     volumes:
-      - ./data:/data
+      - ${DATA_DIR:-./data}:/data

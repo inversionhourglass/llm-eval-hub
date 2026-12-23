@@ -1,0 +1,7 @@
+# Local source build overlay (for Dockerfile verification or air-gapped builds)
+services:
+  app:
+    build: .
+    image: llm-eval-hub:local
+    ports:
+      - "${PORT:-3100}:3100"

@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import {
   DEFAULT_DOMAINS,
@@ -12,8 +11,7 @@ import {
   type ModelAlias,
   type ModelPricing,
 } from '@llm-eval-hub/schema';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+import { INIT_SQL } from './migrations/init-sql.js';
 
 export interface HubDatabase {
   sqlite: DatabaseSync;
@@ -29,19 +27,6 @@ export interface HubDatabase {
   listPricing(): ModelPricing[];
 }
 
-function readMigrationSql(filename: string): string {
-  const candidates = [
-    path.join(__dirname, 'migrations', filename),
-    path.resolve(__dirname, '..', '..', 'src', 'db', 'migrations', filename),
-  ];
-  for (const p of candidates) {
-    if (fs.existsSync(p)) {
-      return fs.readFileSync(p, 'utf8');
-    }
-  }
-  throw new Error(`Migration file not found: ${filename}`);
-}
-
 export function openHubDatabase(dataDir: string): HubDatabase {
   fs.mkdirSync(dataDir, { recursive: true });
   const dbPath = path.join(dataDir, 'hub.db');
@@ -51,8 +36,7 @@ export function openHubDatabase(dataDir: string): HubDatabase {
   sqlite.exec('PRAGMA foreign_keys = ON;');
   sqlite.exec('PRAGMA busy_timeout = 5000;');
 
-  const initSql = readMigrationSql('001_init.sql');
-  sqlite.exec(initSql);
+  sqlite.exec(INIT_SQL);
 
   const now = new Date().toISOString();
   const hasMigration1 = sqlite

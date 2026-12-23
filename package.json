@@ -1,5 +1,6 @@
 {
-  "name": "llm-eval-hub",
+  "name": "llm-eval-hub-monorepo",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.34.10",
@@ -10,9 +11,10 @@
     "dev": "concurrently -n server,web -c cyan,magenta \"pnpm dev:server\" \"pnpm dev:web\"",
     "dev:server": "pnpm --filter @llm-eval-hub/server dev",
     "dev:web": "pnpm --filter @llm-eval-hub/web dev",
-    "build": "pnpm --filter @llm-eval-hub/schema build && pnpm --filter @llm-eval-hub/cli build && pnpm --filter @llm-eval-hub/server build && pnpm --filter @llm-eval-hub/web build",
+    "build": "pnpm --filter @llm-eval-hub/schema build && pnpm --filter @llm-eval-hub/server build && pnpm --filter @llm-eval-hub/web build && pnpm --filter llm-eval-hub build",
+    "version:sync": "node scripts/sync-version.mjs",
     "test": "pnpm -r test",
-    "typecheck": "pnpm --filter @llm-eval-hub/schema build && pnpm -r typecheck",
+    "typecheck": "pnpm --filter @llm-eval-hub/schema build && pnpm --filter @llm-eval-hub/server build && pnpm -r typecheck",
     "lint": "eslint ."
   },
   "devDependencies": {

@@ -96,12 +96,28 @@ importers:
 
   packages/cli:
     dependencies:
-      '@llm-eval-hub/schema':
-        specifier: workspace:*
-        version: link:../schema
+      '@hono/node-server':
+        specifier: ^1.14.1
+        version: 1.19.20(hono@4.13.28)
       commander:
         specifier: ^13.1.0
         version: 13.1.0
+      hono:
+        specifier: ^4.7.7
+        version: 4.13.28
+      zod:
+        specifier: ^3.24.4
+        version: 3.25.76
+    devDependencies:
+      '@llm-eval-hub/schema':
+        specifier: workspace:*
+        version: link:../schema
+      '@llm-eval-hub/server':
+        specifier: workspace:*
+        version: link:../../apps/server
+      esbuild:
+        specifier: ^0.25.4
+        version: 0.25.12
 
   packages/schema:
     dependencies:

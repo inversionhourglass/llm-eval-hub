@@ -69,46 +69,75 @@ llm-eval-hub/
 
 ## 快速开始
 
-### 1. 本地开发运行
+要求：`Node.js >= 22.5`（推荐 Node 24 LTS）。
 
-要求：`Node.js >= 22.5`（推荐 Node 24）、`pnpm 10+`。
+### 1. 个人本地模式（零 Docker，推荐）
+
+一个 npm 包内置完整 CLI、本地服务端、Web 看板和 `eval-benchmark` Skill，数据默认存于 `~/.llm-eval-hub/data`（结构与 Docker `/data` 100% 一致）：
+
+```bash
+npm install -g llm-eval-hub   # 或 pnpm add -g llm-eval-hub
+
+# 安装标准评测 Skill 到本机 Agent 目录
+eval-hub install-skill
+
+# 环境体检
+eval-hub doctor
+
+# 导入历史单页 HTML 报告（即使服务没启动也会直接入库到本地 SQLite + gzip 原文层）
+eval-hub import-html /path/to/report.html --push
+
+# 自动后台拉起本地 Hub 并打开浏览器
+eval-hub open
+```
+
+常用本地服务与升级命令：
+
+```bash
+eval-hub start / stop / restart / status / logs
+eval-hub update --check   # 检查更新
+eval-hub update           # 自动升级并重启运行中的本地服务
+```
+
+### 2. 团队局域网 / 服务器部署（GHCR 预构建镜像，无需源码）
+
+参见 [DEPLOY.md](DEPLOY.md)：使用 `docker-compose.yml` + `docker-compose.{lan,prod}.yml` + `scripts/deploy/*.sh`，一键拉取 GitHub CI 构建的多架构镜像并钉版本回滚。
+
+```bash
+cp .env.example .env
+chmod +x scripts/deploy/*.sh
+./scripts/deploy/start.sh
+```
+
+团队成员配置远程地址后，同一条 `eval-hub push` 会自动推送到远程 Hub：
+
+```bash
+eval-hub config set server http://<hub-host>:3100
+eval-hub config set token <HUB_API_TOKEN>
+```
+
+### 3. 标准新实验 CLI 流程（默认匿名盲评 + 默认不传 diffPatch）
+
+```bash
+eval-hub adapters
+eval-hub init-spec --out spec.json
+eval-hub collect --spec spec.json --out ./eval-workspace
+eval-hub prepare-judge --dir ./eval-workspace
+# （由裁判按 judge-packet/ 中的 Rubric 盲评写出 judge-result.json）
+eval-hub unblind --dir ./eval-workspace --judge-result ./eval-workspace/judge-result.json --out ./eval-workspace/eval-bundle.json
+eval-hub validate ./eval-workspace/eval-bundle.json
+eval-hub push ./eval-workspace/eval-bundle.json
+```
+
+> 隐私选项：`--metrics-only`（不传任何原文层）、`--no-thinking`（不传思考轨迹）、`--include-diff`（显式附带源码 Git Diff 补丁）。
+
+### 4. 从源码本地开发
 
 ```bash
 pnpm install
 pnpm build
 pnpm dev
 ```
-
-默认访问：前端开发服务器（Vite）及后端 API `http://localhost:3100`。
-
-### 2. Docker 局域网自托管（单容器）
-
-```bash
-docker compose up -d --build
-```
-
-打开 `http://<你的局域网IP>:3100`。所有数据持久化在 `./data`（`hub.db` + `artifacts/`）。如需写接口鉴权，在环境变量中设置 `HUB_API_TOKEN`。
-
-### 3. 使用 CLI 采集、盲评与上报
-
-```bash
-# 查看内置 Harness 采集能力矩阵
-node packages/cli/dist/bin.js adapters
-
-# 从历史单页 HTML 评测报告一键导入为种子实验
-node packages/cli/dist/bin.js import-html /path/to/report.html --push --server http://127.0.0.1:3100
-
-# 标准新实验流程（默认匿名盲评 + 默认不传 diffPatch）
-node packages/cli/dist/bin.js init-spec --out spec.json
-node packages/cli/dist/bin.js collect --spec spec.json --out ./eval-workspace
-node packages/cli/dist/bin.js prepare-judge --dir ./eval-workspace
-# （由裁判按 judge-packet/ 中的 Rubric 盲评写出 judge-result.json）
-node packages/cli/dist/bin.js unblind --dir ./eval-workspace --judge-result ./eval-workspace/judge-result.json --out ./eval-workspace/eval-bundle.json
-node packages/cli/dist/bin.js validate ./eval-workspace/eval-bundle.json
-node packages/cli/dist/bin.js push ./eval-workspace/eval-bundle.json --server http://127.0.0.1:3100
-```
-
-> 隐私选项：`--metrics-only`（不传任何原文层）、`--no-thinking`（不传思考轨迹）、`--include-diff`（显式附带源码 Git Diff 补丁）。
 
 ---
 

@@ -1,0 +1,5 @@
+# Production overlay (pin SERVER_IMAGE to a release tag like :0.1.0; set BIND_HOST=127.0.0.1 behind Nginx/Caddy)
+services:
+  app:
+    ports:
+      - "${BIND_HOST:-0.0.0.0}:${PORT:-3100}:3100"

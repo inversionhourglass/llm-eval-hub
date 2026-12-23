@@ -1,0 +1,5 @@
+# LAN / test machine overlay (typically tracks :prerelease)
+services:
+  app:
+    ports:
+      - "${BIND_HOST:-0.0.0.0}:${PORT:-3100}:3100"

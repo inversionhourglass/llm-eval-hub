@@ -3,7 +3,14 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "main": "./dist/index.js",
+  "main": "./dist/exports.js",
+  "types": "./dist/exports.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/exports.d.ts",
+      "import": "./dist/exports.js"
+    }
+  },
   "scripts": {
     "dev": "tsx watch --no-warnings=ExperimentalWarning src/index.ts",
     "build": "tsc -p tsconfig.json && node -e \"const fs=require('fs'),p=require('path');fs.mkdirSync('dist/db/migrations',{recursive:true});for(const f of fs.readdirSync('src/db/migrations'))fs.copyFileSync(p.join('src/db/migrations',f),p.join('dist/db/migrations',f));\"",

@@ -65,36 +65,71 @@ llm-eval-hub/
 
 ## Quick Start
 
-### Local Development
+Requires `Node.js >= 22.5` (Node 24 LTS recommended).
 
-Requires `Node.js >= 22.5` (Node 24 recommended) and `pnpm 10+`.
+### 1. Local Personal Mode (Zero Docker, Recommended)
+
+A single npm package bundles the CLI, local server, built web dashboard, and `eval-benchmark` skill. Data lives in `~/.llm-eval-hub/data` (100% identical layout to Docker `/data`):
+
+```bash
+npm install -g llm-eval-hub   # or pnpm add -g llm-eval-hub
+
+# Install the bundled eval-benchmark Skill into detected local agent dirs
+eval-hub install-skill
+
+# Check environment health
+eval-hub doctor
+
+# Import a legacy HTML report (writes directly to ~/.llm-eval-hub/data even without a running server)
+eval-hub import-html /path/to/report.html --push
+
+# Auto-start local background Hub and open browser
+eval-hub open
+```
+
+Lifecycle & update commands:
+
+```bash
+eval-hub start / stop / restart / status / logs
+eval-hub update --check
+eval-hub update
+```
+
+### 2. Team / LAN Docker Deployment (Prebuilt GHCR Images)
+
+See [DEPLOY.md](DEPLOY.md). Uses `docker-compose.yml` + `docker-compose.{lan,prod}.yml` + `scripts/deploy/*.sh` to pull multi-arch GHCR images without cloning source code:
+
+```bash
+cp .env.example .env
+chmod +x scripts/deploy/*.sh
+./scripts/deploy/start.sh
+```
+
+Point teammates at the shared Hub:
+
+```bash
+eval-hub config set server http://<hub-host>:3100
+eval-hub config set token <HUB_API_TOKEN>
+```
+
+### 3. Standard Benchmark CLI Flow
+
+```bash
+eval-hub adapters
+eval-hub init-spec --out spec.json
+eval-hub collect --spec spec.json --out ./eval-workspace
+eval-hub prepare-judge --dir ./eval-workspace
+eval-hub unblind --dir ./eval-workspace --judge-result ./eval-workspace/judge-result.json --out ./eval-workspace/eval-bundle.json
+eval-hub validate ./eval-workspace/eval-bundle.json
+eval-hub push ./eval-workspace/eval-bundle.json
+```
+
+### 4. Local Development from Source
 
 ```bash
 pnpm install
 pnpm build
 pnpm dev
-```
-
-### Docker Self-Hosting
-
-```bash
-docker compose up -d --build
-```
-
-Open `http://<host>:3100`. All persistent state resides in `./data` (`hub.db` + `artifacts/`). Set `HUB_API_TOKEN` to require Bearer auth on mutating routes.
-
-### CLI Workflow
-
-```bash
-node packages/cli/dist/bin.js adapters
-node packages/cli/dist/bin.js import-html /path/to/report.html --push --server http://127.0.0.1:3100
-
-node packages/cli/dist/bin.js init-spec --out spec.json
-node packages/cli/dist/bin.js collect --spec spec.json --out ./eval-workspace
-node packages/cli/dist/bin.js prepare-judge --dir ./eval-workspace
-node packages/cli/dist/bin.js unblind --dir ./eval-workspace --judge-result ./eval-workspace/judge-result.json --out ./eval-workspace/eval-bundle.json
-node packages/cli/dist/bin.js validate ./eval-workspace/eval-bundle.json
-node packages/cli/dist/bin.js push ./eval-workspace/eval-bundle.json --server http://127.0.0.1:3100
 ```
 
 ---

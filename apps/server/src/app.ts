@@ -44,6 +44,7 @@ export interface AppDependencies {
   artifactStore: ArtifactStore;
   apiToken?: string;
   webDistDir?: string;
+  version?: string;
 }
 
 const MIME_MAP: Record<string, string> = {
@@ -275,7 +276,7 @@ function loadExperimentDetail(
   return detail;
 }
 
-export function createApp({ db, artifactStore, apiToken, webDistDir }: AppDependencies): Hono {
+export function createApp({ db, artifactStore, apiToken, webDistDir, version }: AppDependencies): Hono {
   const app = new Hono();
 
   app.use('/api/*', cors());
@@ -294,7 +295,7 @@ export function createApp({ db, artifactStore, apiToken, webDistDir }: AppDepend
   app.get('/api/health', (c) =>
     c.json({
       status: 'ok',
-      version: '0.1.0',
+      version: version ?? process.env.HUB_VERSION ?? '0.1.0',
       timestamp: new Date().toISOString(),
     }),
   );

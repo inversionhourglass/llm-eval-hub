@@ -1,18 +1,43 @@
 {
-  "name": "@llm-eval-hub/cli",
+  "name": "llm-eval-hub",
   "version": "0.1.0",
-  "private": true,
+  "description": "Self-hosted evaluation hub and cross-project CLI for benchmarking LLMs, thinking effort levels, and AI Agent harnesses",
   "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/inversionhourglass/llm-eval-hub.git"
+  },
+  "homepage": "https://github.com/inversionhourglass/llm-eval-hub",
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
   "bin": {
     "eval-hub": "./dist/bin.js"
   },
+  "files": [
+    "dist",
+    "assets",
+    "README.md",
+    "LICENSE"
+  ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json --noEmit && node scripts/build-pkg.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
+    "@hono/node-server": "^1.14.1",
+    "commander": "^13.1.0",
+    "hono": "^4.7.7",
+    "zod": "^3.24.4"
+  },
+  "devDependencies": {
     "@llm-eval-hub/schema": "workspace:*",
-    "commander": "^13.1.0"
+    "@llm-eval-hub/server": "workspace:*",
+    "esbuild": "^0.25.4"
   }
 }
