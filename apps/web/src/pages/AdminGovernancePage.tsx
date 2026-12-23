@@ -48,6 +48,10 @@ export function AdminGovernancePage() {
   const [importErr, setImportErr] = useState<string | null>(null);
   const [newPattern, setNewPattern] = useState('');
   const [newCanonical, setNewCanonical] = useState('');
+  const [priceModel, setPriceModel] = useState('');
+  const [priceIn, setPriceIn] = useState('0');
+  const [priceOut, setPriceOut] = useState('0');
+  const [priceReason, setPriceReason] = useState('0');
 
   const settingsQuery = useQuery({
     queryKey: ['settings'],
@@ -110,6 +114,34 @@ export function AdminGovernancePage() {
   const recompute = useMutation({
     mutationFn: () => apiJson('/api/aliases/recompute', { method: 'POST' }),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['overview'] }),
+  });
+
+  const savePricing = useMutation({
+    mutationFn: () =>
+      apiJson(`/api/pricing/${encodeURIComponent(priceModel.trim())}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          inputPer1M: Number(priceIn) || 0,
+          outputPer1M: Number(priceOut) || 0,
+          cacheReadPer1M: 0,
+          reasoningPer1M: Number(priceReason) || 0,
+          currency: 'USD',
+        }),
+      }),
+    onSuccess: () => {
+      setPriceModel('');
+      setPriceIn('0');
+      setPriceOut('0');
+      setPriceReason('0');
+      void qc.invalidateQueries({ queryKey: ['pricing'] });
+      void qc.invalidateQueries({ queryKey: ['overview'] });
+    },
+  });
+
+  const deletePricing = useMutation({
+    mutationFn: (modelId: string) =>
+      apiJson(`/api/pricing/${encodeURIComponent(modelId)}`, { method: 'DELETE' }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['pricing'] }),
   });
 
   const handleFileUpload = async (file: File) => {
@@ -256,6 +288,53 @@ export function AdminGovernancePage() {
 
           <h3 className="mt-5 text-sm font-semibold text-slate-100">{t('admin.pricingTitle')}</h3>
           <p className="mt-0.5 text-xs text-slate-400">{t('admin.pricingDesc')}</p>
+          <div className="mt-2.5 flex flex-wrap gap-2">
+            <input
+              type="text"
+              value={priceModel}
+              onChange={(e) => setPriceModel(e.target.value)}
+              placeholder={t('admin.priceModelPlaceholder')}
+              className="w-36 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-100"
+            />
+            <input
+              type="number"
+              min={0}
+              step={0.01}
+              value={priceIn}
+              onChange={(e) => setPriceIn(e.target.value)}
+              placeholder={t('admin.priceInPlaceholder')}
+              aria-label={t('admin.priceInPlaceholder')}
+              className="w-20 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100 tabular-nums"
+            />
+            <input
+              type="number"
+              min={0}
+              step={0.01}
+              value={priceOut}
+              onChange={(e) => setPriceOut(e.target.value)}
+              placeholder={t('admin.priceOutPlaceholder')}
+              aria-label={t('admin.priceOutPlaceholder')}
+              className="w-20 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100 tabular-nums"
+            />
+            <input
+              type="number"
+              min={0}
+              step={0.01}
+              value={priceReason}
+              onChange={(e) => setPriceReason(e.target.value)}
+              placeholder={t('admin.priceReasonPlaceholder')}
+              aria-label={t('admin.priceReasonPlaceholder')}
+              className="w-20 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100 tabular-nums"
+            />
+            <button
+              type="button"
+              disabled={!priceModel.trim()}
+              onClick={() => savePricing.mutate()}
+              className="chip-btn chip-btn-active"
+            >
+              {t('admin.savePricing')}
+            </button>
+          </div>
           <div className="mt-2 overflow-x-auto">
             <table className="w-full text-left text-xs tabular-nums">
               <thead className="text-slate-400">
@@ -264,6 +343,7 @@ export function AdminGovernancePage() {
                   <th className="py-1.5 text-right">In</th>
                   <th className="py-1.5 text-right">Out</th>
                   <th className="py-1.5 text-right">Reason</th>
+                  <th className="py-1.5 text-right">{t('common.actions')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800">
@@ -273,6 +353,27 @@ export function AdminGovernancePage() {
                     <td className="py-1.5 text-right">${p.inputPer1M}</td>
                     <td className="py-1.5 text-right">${p.outputPer1M}</td>
                     <td className="py-1.5 text-right">${p.reasoningPer1M}</td>
+                    <td className="py-1.5 text-right">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPriceModel(p.canonicalModelId);
+                          setPriceIn(String(p.inputPer1M));
+                          setPriceOut(String(p.outputPer1M));
+                          setPriceReason(String(p.reasoningPer1M));
+                        }}
+                        className="mr-2 text-sky-300 hover:underline"
+                      >
+                        {t('admin.editPricing')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => deletePricing.mutate(p.canonicalModelId)}
+                        className="text-slate-500 hover:text-rose-300"
+                      >
+                        ×
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>

@@ -311,9 +311,9 @@ export function ExperimentDetailPage() {
       tooltip: {
         trigger: 'item',
         formatter: (p: unknown) => {
-          const d = (p as { data?: { label?: string; value?: number[]; tok?: number } }).data;
+          const d = (p as { data?: { labelText?: string; value?: number[]; tok?: number } }).data;
           if (!d?.value) return '';
-          return `<strong>${d.label}</strong><br/>Score: ${d.value[1]}<br/>Model Latency: ${d.value[0]}s<br/>Reasoning Tok: ${(d.tok ?? 0).toLocaleString()}`;
+          return `<strong>${d.labelText ?? ''}</strong><br/>Score: ${d.value[1]}<br/>Model Latency: ${d.value[0]}s<br/>Reasoning Tok: ${(d.tok ?? 0).toLocaleString()}`;
         },
       },
       grid: { left: 48, right: 20, top: 20, bottom: 38 },
@@ -685,6 +685,38 @@ export function ExperimentDetailPage() {
                   </div>
                   <div className="text-xs text-slate-400">{s?.grade ?? ''} {r.commitSha ? `· ${r.commitSha}` : ''}</div>
                 </div>
+              </div>
+
+              <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5 rounded-lg bg-slate-950/60 px-3 py-2 text-[11px] text-slate-300 tabular-nums">
+                <span>
+                  {t('detail.metaTime')}:{' '}
+                  <strong className="text-slate-100">
+                    {r.wallClockSec !== undefined ? `${(r.wallClockSec / 60).toFixed(1)}m` : '—'}
+                  </strong>
+                  {r.modelDurationSec !== undefined ? ` (${t('detail.metaInfer')} ${r.modelDurationSec}s)` : ''}
+                </span>
+                <span>
+                  {t('detail.metaReasonTok')}:{' '}
+                  <strong className="text-slate-100">
+                    {r.reasoningTokens !== undefined ? r.reasoningTokens.toLocaleString() : '—'}
+                  </strong>
+                </span>
+                <span>
+                  {t('detail.metaTurnsTools')}:{' '}
+                  <strong className="text-slate-100">
+                    {r.turnCount ?? '—'} / {r.toolCallCount ?? '—'}
+                  </strong>
+                  {r.toolErrorCount !== undefined ? ` (${t('detail.metaErrors')} ${r.toolErrorCount})` : ''}
+                </span>
+                <span>
+                  {t('detail.metaChanges')}:{' '}
+                  <strong className="text-slate-100">
+                    {r.filesChanged !== undefined ? `${r.filesChanged}` : '—'}
+                  </strong>
+                  {r.additions !== undefined || r.deletions !== undefined
+                    ? ` (+${r.additions ?? 0}/-${r.deletions ?? 0})`
+                    : ''}
+                </span>
               </div>
 
               {r.hardChecks && (

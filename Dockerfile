@@ -36,7 +36,9 @@ WORKDIR /app
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY packages/schema/package.json packages/schema/
+COPY packages/cli/package.json packages/cli/
 COPY apps/server/package.json apps/server/
+COPY apps/web/package.json apps/web/
 COPY --from=builder /app/packages/schema/dist ./packages/schema/dist
 COPY --from=builder /app/apps/server/dist ./apps/server/dist
 COPY --from=builder /app/apps/web/dist ./apps/web/dist
