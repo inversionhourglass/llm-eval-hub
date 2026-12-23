@@ -383,7 +383,7 @@ export function ExperimentDetailPage() {
               <div className="mt-3 rounded-lg border border-slate-700 bg-slate-900/70 px-3 py-2 text-xs text-slate-400">
                 {t('detail.sanitizedHiddenPrompt')}
               </div>
-            ) : promptQuery.data?.prompt ? (
+            ) : promptQuery.data?.prompt && promptQuery.data.prompt.trim() !== detail.experiment.taskSummary.trim() ? (
               <blockquote className="mt-3 rounded-r-lg border-l-3 border-sky-400 bg-sky-500/10 px-4 py-2.5 text-xs text-sky-100">
                 {promptQuery.data.prompt}
               </blockquote>
@@ -750,7 +750,7 @@ export function ExperimentDetailPage() {
                     const val = s?.dimensionScores[dim.id] ?? 0;
                     const pct = dim.weight > 0 ? Math.min(100, (val / dim.weight) * 100) : 0;
                     return (
-                      <div key={dim.id} className="grid grid-cols-[72px_1fr_44px] items-center gap-2 text-xs">
+                      <div key={dim.id} className="grid grid-cols-[96px_1fr_44px] items-center gap-2 text-xs">
                         <span className="truncate text-slate-400">{isZh ? dim.labelZh : dim.labelEn}</span>
                         <div className="h-2 overflow-hidden rounded-full bg-slate-800">
                           <div className="h-full rounded-full bg-gradient-to-r from-sky-400 to-indigo-400" style={{ width: `${pct}%` }} />
@@ -835,7 +835,7 @@ export function ExperimentDetailPage() {
                 </select>
               )}
             </div>
-            <div className={`grid gap-4 ${compareMode ? 'lg:grid-cols-2' : 'grid-cols-1'}`}>
+            <div className={`grid gap-4 ${compareMode ? 'md:grid-cols-2' : 'grid-cols-1'}`}>
               <ThinkingPane
                 experimentId={detail.experiment.id}
                 runKey={activeLeft}

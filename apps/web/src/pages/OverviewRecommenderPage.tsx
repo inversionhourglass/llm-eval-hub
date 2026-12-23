@@ -147,7 +147,7 @@ export function OverviewRecommenderPage() {
           ? t('overview.confMedium')
           : t('overview.confLow');
     return (
-      <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] tabular-nums ${cls}`}>
+      <span className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] tabular-nums ${cls}`}>
         n={n} · {label}
       </span>
     );

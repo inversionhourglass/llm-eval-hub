@@ -288,44 +288,53 @@ export function AdminGovernancePage() {
 
           <h3 className="mt-5 text-sm font-semibold text-slate-100">{t('admin.pricingTitle')}</h3>
           <p className="mt-0.5 text-xs text-slate-400">{t('admin.pricingDesc')}</p>
-          <div className="mt-2.5 flex flex-wrap gap-2">
-            <input
-              type="text"
-              value={priceModel}
-              onChange={(e) => setPriceModel(e.target.value)}
-              placeholder={t('admin.priceModelPlaceholder')}
-              className="w-36 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-100"
-            />
-            <input
-              type="number"
-              min={0}
-              step={0.01}
-              value={priceIn}
-              onChange={(e) => setPriceIn(e.target.value)}
-              placeholder={t('admin.priceInPlaceholder')}
-              aria-label={t('admin.priceInPlaceholder')}
-              className="w-20 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100 tabular-nums"
-            />
-            <input
-              type="number"
-              min={0}
-              step={0.01}
-              value={priceOut}
-              onChange={(e) => setPriceOut(e.target.value)}
-              placeholder={t('admin.priceOutPlaceholder')}
-              aria-label={t('admin.priceOutPlaceholder')}
-              className="w-20 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100 tabular-nums"
-            />
-            <input
-              type="number"
-              min={0}
-              step={0.01}
-              value={priceReason}
-              onChange={(e) => setPriceReason(e.target.value)}
-              placeholder={t('admin.priceReasonPlaceholder')}
-              aria-label={t('admin.priceReasonPlaceholder')}
-              className="w-20 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100 tabular-nums"
-            />
+          <div className="mt-2.5 flex flex-wrap items-end gap-2">
+            <label className="text-[10px] text-slate-400">
+              Model
+              <input
+                type="text"
+                value={priceModel}
+                onChange={(e) => setPriceModel(e.target.value)}
+                placeholder={t('admin.priceModelPlaceholder')}
+                className="mt-0.5 block w-36 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-100"
+              />
+            </label>
+            <label className="text-[10px] text-slate-400">
+              {t('admin.priceInPlaceholder')}
+              <input
+                type="number"
+                min={0}
+                step={0.01}
+                value={priceIn}
+                onChange={(e) => setPriceIn(e.target.value)}
+                aria-label={t('admin.priceInPlaceholder')}
+                className="mt-0.5 block w-20 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100 tabular-nums"
+              />
+            </label>
+            <label className="text-[10px] text-slate-400">
+              {t('admin.priceOutPlaceholder')}
+              <input
+                type="number"
+                min={0}
+                step={0.01}
+                value={priceOut}
+                onChange={(e) => setPriceOut(e.target.value)}
+                aria-label={t('admin.priceOutPlaceholder')}
+                className="mt-0.5 block w-20 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100 tabular-nums"
+              />
+            </label>
+            <label className="text-[10px] text-slate-400">
+              {t('admin.priceReasonPlaceholder')}
+              <input
+                type="number"
+                min={0}
+                step={0.01}
+                value={priceReason}
+                onChange={(e) => setPriceReason(e.target.value)}
+                aria-label={t('admin.priceReasonPlaceholder')}
+                className="mt-0.5 block w-20 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100 tabular-nums"
+              />
+            </label>
             <button
               type="button"
               disabled={!priceModel.trim()}
