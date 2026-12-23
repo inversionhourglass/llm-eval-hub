@@ -55,14 +55,14 @@ cp .env.example .env
 chmod +x scripts/deploy/*.sh
 ```
 
-- **测试/局域网机 (`lan`)**：在 `.env` 设置 `DEPLOY_PROFILE=lan`、`SERVER_IMAGE=ghcr.io/inversionhourglass/llm-eval-hub:prerelease`
+- **测试/局域网机 (`lan`)**：在 `.env` 设置 `DEPLOY_PROFILE=lan`、`SERVER_IMAGE=ghcr.io/inversionhourglass/llm-eval-hub:prerelease`（跟踪最新预发 tag，如 `v0.2.0-rc.1`）
 - **正式/线上机 (`prod`，默认)**：在 `.env` 设置 `DEPLOY_PROFILE=prod`、`SERVER_IMAGE=ghcr.io/inversionhourglass/llm-eval-hub:0.1.0`；若宿主机已有 Nginx/Caddy 反代，同时设置 `BIND_HOST=127.0.0.1`
 
 ### 2. 启动、更新与回滚
 
 ```bash
 ./scripts/deploy/start.sh               # 拉取镜像 + 启动 + 健康检查
-./scripts/deploy/update.sh              # 更新当前标签（lan 机拉最新 prerelease）
+./scripts/deploy/update.sh              # 更新当前标签（lan 机拉最新预发 tag 对应的 prerelease）
 ./scripts/deploy/update.sh 0.2.0        # 钉死版本号并写回 .env（prod 推荐）
 ./scripts/deploy/update.sh 0.1.0        # 回滚到旧版本
 ./scripts/deploy/status.sh              # 状态与健康检查
@@ -94,22 +94,34 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
 
 ---
 
-## 五、维护者发版流程（两段式 CI）
+## 五、维护者发版流程（统一 Tag 驱动 + OIDC 无密钥发布）
 
-1. **推送 `dev` 分支**：`.github/workflows/prerelease.yml` 自动运行 `typecheck`、`lint`、`build`、`test` 门禁，构建多架构镜像（`linux/amd64`, `linux/arm64`）并推送：
-   - `ghcr.io/inversionhourglass/llm-eval-hub:<version>-<sha7>`
-   - `ghcr.io/inversionhourglass/llm-eval-hub:prerelease`
-2. **同步版本号并打 tag**：
+1. **推送 `dev` 分支 / 提交 PR**：仅触发 `.github/workflows/ci.yml`，快速运行 `typecheck`、`lint`、`build`、`test` 门禁（不构建 Docker 镜像，也不发布 npm 包）。
+2. **发布预发版（例如 `0.2.0-rc.1`）**：
+   ```bash
+   pnpm version:sync 0.2.0-rc.1
+   git add -A && git commit -m "chore: bump version to 0.2.0-rc.1"
+   git push origin dev
+   git tag v0.2.0-rc.1
+   git push origin v0.2.0-rc.1
+   ```
+   `.github/workflows/release.yml` 会校验 SemVer 与 5 个 workspace `package.json` 版本一致，通过门禁后同步发布：
+   - Docker 多架构镜像：`ghcr.io/inversionhourglass/llm-eval-hub:0.2.0-rc.1`、`:prerelease`（**不覆盖** `:latest`）
+   - npm 包：`llm-eval-hub@0.2.0-rc.1`（`--tag next`，安装方式：`npm install -g llm-eval-hub@next`，**不覆盖** npm `latest`）
+   - GitHub Pre-release（附带 `llm-eval-hub-0.2.0-rc.1.tgz`）
+3. **发布正式版（例如 `0.2.0`）**：
    ```bash
    pnpm version:sync 0.2.0
    git add -A && git commit -m "chore: bump version to 0.2.0"
    git push origin dev
-   # 等待 prerelease workflow 成功后，在同一 commit 打 tag：
    git tag v0.2.0
    git push origin v0.2.0
    ```
-3. **自动晋级与发版**：`.github/workflows/release.yml` 校验 tag 与 `package.json` 一致后，直接按 digest **retag** 已测试的 RC 镜像为 `:0.2.0`、`:0.2`、`:latest`，创建 GitHub Release 并附带 `llm-eval-hub-0.2.0.tgz`；若仓库配置了 `NPM_TOKEN` Secret，同时自动发布到 npm。
+   `.github/workflows/release.yml` 会同步发布：
+   - Docker 多架构镜像：`ghcr.io/inversionhourglass/llm-eval-hub:0.2.0`、`:0.2`、`:latest`
+   - npm 包：`llm-eval-hub@0.2.0`（`--tag latest`）
+   - GitHub Release（附带 `llm-eval-hub-0.2.0.tgz`）
 
-> **一次性 GitHub 配置提示**：
-> - 确保 `Settings → Actions → General → Workflow permissions` 允许 `Read and write permissions`（用于推 GHCR 与创建 Release）。
-> - 若需自动发布 npm 包，在 `Settings → Secrets and variables → Actions` 添加 `NPM_TOKEN`。
+> **一次性配置提示**：
+> - GitHub：确保 `Settings → Actions → General → Workflow permissions` 允许 `Read and write permissions`（用于推 GHCR 与创建 Release）。
+> - npm：使用 **Trusted Publishing (OIDC)**，在 `https://www.npmjs.com/package/llm-eval-hub/access` 绑定 GitHub Actions 仓库 `inversionhourglass/llm-eval-hub`、workflow `release.yml`，勾选 `Allow npm publish` 与 `Allow npm dist-tag`，并将 **Publishing access** 设为 `Require two-factor authentication and disallow bypass 2fa tokens`。无需在 GitHub Secrets 中配置任何 npm Token。

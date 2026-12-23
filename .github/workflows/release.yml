@@ -6,62 +6,19 @@ on:
       - 'v*'
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
 
 env:
   IMAGE: ghcr.io/inversionhourglass/llm-eval-hub
 
 jobs:
-  promote-docker:
+  verify:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.check.outputs.version }}
-      sha: ${{ steps.check.outputs.sha }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Verify tag matches package versions
-        id: check
-        run: |
-          TAG_VERSION="${GITHUB_REF_NAME#v}"
-          ROOT_VER="$(node -p "require('./package.json').version")"
-          CLI_VER="$(node -p "require('./packages/cli/package.json').version")"
-          SRV_VER="$(node -p "require('./apps/server/package.json').version")"
-          echo "tag=$TAG_VERSION root=$ROOT_VER cli=$CLI_VER server=$SRV_VER"
-          if [ "$TAG_VERSION" != "$ROOT_VER" ] || [ "$TAG_VERSION" != "$CLI_VER" ] || [ "$TAG_VERSION" != "$SRV_VER" ]; then
-            echo "Error: tag version ($TAG_VERSION) must match root/cli/server package.json versions!" >&2
-            exit 1
-          fi
-          MAJOR_MINOR="${TAG_VERSION%.*}"
-          echo "version=$TAG_VERSION" >> "$GITHUB_OUTPUT"
-          echo "major_minor=$MAJOR_MINOR" >> "$GITHUB_OUTPUT"
-          echo "sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
-
-      - name: Login to GHCR
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      # Promote by retagging the tested RC image (never rebuild on release!)
-      - name: Promote RC image to release tags
-        run: |
-          SRC="${IMAGE}:${{ steps.check.outputs.version }}-${{ steps.check.outputs.sha }}"
-          echo "Promoting $SRC -> :${{ steps.check.outputs.version }}, :${{ steps.check.outputs.major_minor }}, :latest"
-          docker buildx imagetools create \
-            -t "${IMAGE}:${{ steps.check.outputs.version }}" \
-            -t "${IMAGE}:${{ steps.check.outputs.major_minor }}" \
-            -t "${IMAGE}:latest" \
-            "$SRC"
-
-  release-cli:
-    needs: promote-docker
-    runs-on: ubuntu-latest
-    env:
-      VERSION: ${{ needs.promote-docker.outputs.version }}
-      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+      major_minor: ${{ steps.check.outputs.major_minor }}
+      is_prerelease: ${{ steps.check.outputs.is_prerelease }}
+      npm_tag: ${{ steps.check.outputs.npm_tag }}
     steps:
       - uses: actions/checkout@v4
 
@@ -73,17 +30,138 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-          registry-url: 'https://registry.npmjs.org'
+
+      - name: Verify tag matches package versions
+        id: check
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          if ! [[ "$TAG_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Error: tag ($GITHUB_REF_NAME) is not a valid SemVer tag (expected vX.Y.Z or vX.Y.Z-prerelease)." >&2
+            exit 1
+          fi
+
+          TARGETS=(
+            "package.json"
+            "packages/schema/package.json"
+            "packages/cli/package.json"
+            "apps/server/package.json"
+            "apps/web/package.json"
+          )
+          MISMATCH=0
+          for FILE in "${TARGETS[@]}"; do
+            PKG_VER="$(node -p "require('./${FILE}').version")"
+            echo "${FILE}: ${PKG_VER}"
+            if [ "$PKG_VER" != "$TAG_VERSION" ]; then
+              MISMATCH=1
+            fi
+          done
+          if [ "$MISMATCH" -ne 0 ]; then
+            echo "Error: tag version ($TAG_VERSION) must match all 5 workspace package.json versions! Run: pnpm version:sync $TAG_VERSION" >&2
+            exit 1
+          fi
+
+          CORE_VERSION="${TAG_VERSION%%-*}"
+          MAJOR_MINOR="${CORE_VERSION%.*}"
+          if [[ "$TAG_VERSION" == *-* ]]; then
+            IS_PRERELEASE="true"
+            NPM_TAG="next"
+          else
+            IS_PRERELEASE="false"
+            NPM_TAG="latest"
+          fi
+
+          echo "version=$TAG_VERSION" >> "$GITHUB_OUTPUT"
+          echo "major_minor=$MAJOR_MINOR" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=$IS_PRERELEASE" >> "$GITHUB_OUTPUT"
+          echo "npm_tag=$NPM_TAG" >> "$GITHUB_OUTPUT"
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build & test
+      - name: Typecheck, lint, build & test
         run: |
           pnpm typecheck
           pnpm lint
           pnpm build
           pnpm test
+
+  publish-docker:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+      MAJOR_MINOR: ${{ needs.verify.outputs.major_minor }}
+      IS_PRERELEASE: ${{ needs.verify.outputs.is_prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compute Docker tags
+        id: docker-tags
+        run: |
+          {
+            echo "tags<<EOF"
+            echo "${IMAGE}:${VERSION}"
+            if [ "$IS_PRERELEASE" = "true" ]; then
+              echo "${IMAGE}:prerelease"
+            else
+              echo "${IMAGE}:${MAJOR_MINOR}"
+              echo "${IMAGE}:latest"
+            fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build & push multi-arch Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          tags: ${{ steps.docker-tags.outputs.tags }}
+
+  publish-cli:
+    needs: [verify, publish-docker]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+      IS_PRERELEASE: ${{ needs.verify.outputs.is_prerelease }}
+      NPM_TAG: ${{ needs.verify.outputs.npm_tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies & build
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
 
       - name: Pack CLI tarball
         run: |
@@ -91,20 +169,23 @@ jobs:
           pnpm --filter llm-eval-hub pack --pack-destination ./release-dist
           ls -la release-dist
 
+      - name: Publish to npm via OIDC Trusted Publishing
+        run: |
+          node -v
+          npm -v
+          npm publish "release-dist/llm-eval-hub-${VERSION}.tgz" --access public --tag "${NPM_TAG}"
+
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v${VERSION}" release-dist/*.tgz \
-            --title "v${VERSION}" \
-            --generate-notes
-
-      - name: Publish to npm (when NPM_TOKEN secret is configured)
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          if [ -n "$NPM_TOKEN" ]; then
-            pnpm --filter llm-eval-hub publish --access public --no-git-checks
+          if [ "$IS_PRERELEASE" = "true" ]; then
+            gh release create "v${VERSION}" release-dist/*.tgz \
+              --title "v${VERSION}" \
+              --generate-notes \
+              --prerelease
           else
-            echo "::notice::NPM_TOKEN is not set; skipping npm publish (tarball attached to GitHub Release)."
+            gh release create "v${VERSION}" release-dist/*.tgz \
+              --title "v${VERSION}" \
+              --generate-notes
           fi

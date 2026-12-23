@@ -4,7 +4,7 @@
 # Examples:
 #   ./scripts/deploy/update.sh              # pull current SERVER_IMAGE
 #   ./scripts/deploy/update.sh 0.2.0        # pin release tag and persist to .env
-#   ./scripts/deploy/update.sh prerelease   # pull latest dev RC image
+#   ./scripts/deploy/update.sh prerelease   # pull latest prerelease tag image
 source "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"
 
 apply_image_arg "$@"
