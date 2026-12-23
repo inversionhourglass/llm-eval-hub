@@ -1,0 +1,18 @@
+{
+  "name": "@llm-eval-hub/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "eval-hub": "./dist/bin.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@llm-eval-hub/schema": "workspace:*",
+    "commander": "^13.1.0"
+  }
+}
