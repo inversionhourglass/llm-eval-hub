@@ -7,9 +7,9 @@ Complete these checks before launching any comparative benchmark:
    - No pre-existing edits, untracked files, or solution branches visible.
 2. **Dependencies Pre-Warmed**:
    - Pre-install dependencies (`node_modules`, `.venv`, etc.) or symlink cleanly so workers do not inspect sibling worktrees to troubleshoot missing packages.
-3. **Shared Memory Isolation**:
-   - Disable or isolate shared memory systems (e.g. Memorix, shared vector DBs, shared scratch notes) during the benchmark window so Batch 2 runs cannot read Batch 1 outputs.
-   - If a run cannot avoid shared memory hooks, explicitly check `eval-hub collect`'s `autoPurityHints` and classify purity honestly.
+3. **Global / Shared Memory Isolation**:
+   - Disable or isolate cross-agent / cross-worktree global memory tools (e.g. Memorix, Mem0, OpenMemory, Graphiti, MCP memory servers, IDE global memory caches, shared vector DBs, shared scratch notes) during the benchmark window so Batch 2 runs cannot read Batch 1 outputs.
+   - If a run cannot avoid shared memory hooks or tools, explicitly review `eval-hub collect`'s `autoPurityHints` (best-effort heuristic) alongside the session trace and classify purity honestly.
 4. **Identical Zero-Guidance Prompt**:
    - Send the exact same prompt verbatim to all runs.
    - Forbid interactive follow-up (`zero-touch`), or record `human-in-the-loop` and count `humanInterventions` if guidance is given.

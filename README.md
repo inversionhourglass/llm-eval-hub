@@ -44,14 +44,15 @@
 
 | Harness | 最高级别 | 完整 Thinking | Reasoning Tokens | 纯推理耗时 | 费用 | 内置适配器 |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: |
-| `pi` | **L3** | 是 | 是 | 是 | 是 | 已内置（含 Memorix 检测） |
+| `pi` | **L3** | 是 | 是 | 是 | 是 | 已内置 |
 | `omp` | **L3** | 是 | 是 | 是（含 TTFT） | 是 | 已内置 |
 | `codex` | **L2/L3** | 视日志摘要 | 视版本 | 部分 | 视日志 | 已内置 |
-| `claude-code` | **L2/L3** | 是 | 部分 | 视日志 | 估算 | 已内置（含 Memorix 检测） |
+| `claude-code` | **L2/L3** | 是 | 部分 | 视日志 | 估算 | 已内置 |
 | `opencode` | **L2/L3** | 视模型/表结构 | 视日志 | 部分 | 是 | 已内置（只读 `opencode.db`） |
 | `antigravity` / `deepseek-harness` / `zcode` / `kimi-code` / `cursor` / `minimax-code` / `generic` | **L1/L2** | 通常无 | 通常无 | 需手填 | 可估算 | 通用 Git + 元信息模板 |
 
 > 提示：若想深度对比模型的思考方式与思考强度演进，建议优先使用 `pi` / `omp` 等 L3 透明 Agent。
+> 内置 L2/L3 适配器还提供通用的跨 Agent / Worktree 共享记忆污染启发式检测（覆盖注入消息、Hook 与工具调用，如 Memorix、Mem0、OpenMemory、MCP 记忆服务等），辅助人工判定纯净度（`clean` / `partial-leak` / `tainted`）。
 
 ---
 

@@ -3,6 +3,8 @@ import path from 'node:path';
 import type { ThinkingToolCall, ThinkingTurn } from '@llm-eval-hub/schema';
 import {
   computeThinkingStats,
+  detectSharedMemoryMessageHint,
+  detectSharedMemoryToolHint,
   redactText,
   summarizeToolArgs,
   type AdapterParseOptions,
@@ -134,8 +136,9 @@ function parsePiLikeJsonl(
       effortRaw = obj.thinkingLevel;
     }
 
-    if (obj.type === 'custom_message' && obj.customType === 'memorix') {
-      purityHints.add('memorix_injected');
+    if (obj.type === 'custom_message') {
+      const hint = detectSharedMemoryMessageHint(obj.customType);
+      if (hint) purityHints.add(hint);
     }
 
     if (obj.type !== 'message' || !obj.message) continue;
@@ -194,6 +197,8 @@ function parsePiLikeJsonl(
       } else if (block.type === 'text' && block.text) {
         textParts.push(redactText(block.text, redactPrefixes));
       } else if (block.type === 'toolCall') {
+        const toolHint = detectSharedMemoryToolHint(block.name);
+        if (toolHint) purityHints.add(toolHint);
         const call: ThinkingToolCall = {
           name: block.name ?? 'tool',
           summary: redactText(summarizeToolArgs(block.arguments), redactPrefixes),

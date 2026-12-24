@@ -22,7 +22,7 @@ afterEach(() => {
 });
 
 describe('Trace Adapters (L1/L2/L3)', () => {
-  it('parses pi JSONL with thinking, duration, cost, tool error, and memorix hint', () => {
+  it('parses pi JSONL with thinking, duration, cost, tool error, and shared-memory hint', () => {
     const dir = makeTmp();
     const f = path.join(dir, 'pi.jsonl');
     const lines = [
@@ -63,7 +63,8 @@ describe('Trace Adapters (L1/L2/L3)', () => {
     expect(res.modelDurationSec).toBe(4.2);
     expect(res.reportedCostUsd).toBe(0.05);
     expect(res.toolErrorCount).toBe(1);
-    expect(res.autoPurityHints).toContain('memorix_injected');
+    expect(res.autoPurityHints).toContain('shared_memory_message:memorix');
+    expect(res.autoPurityHints).not.toContain('shared_memory_tool:bash');
   });
 
   it('parses omp, codex, claude-code, and opencode SQLite fixtures', () => {
@@ -133,7 +134,8 @@ describe('Trace Adapters (L1/L2/L3)', () => {
     );
     const claudeRes = getAdapter('claude-code').parse(claudeFile);
     expect(claudeRes.telemetryTier).toBe('L3');
-    expect(claudeRes.autoPurityHints).toContain('memorix_hook');
+    expect(claudeRes.autoPurityHints).toContain('shared_memory_hook:memorix');
+    expect(claudeRes.autoPurityHints).not.toContain('shared_memory_tool:read');
     expect(claudeRes.toolCallCount).toBe(1);
 
     // OpenCode SQLite
@@ -158,6 +160,96 @@ describe('Trace Adapters (L1/L2/L3)', () => {
     expect(ocRes.telemetryTier).toBe('L3');
     expect(ocRes.wallClockSec).toBe(10);
     expect(ocRes.reportedCostUsd).toBe(0.03);
+  });
+
+  it('detects generic non-memorix global memory tools across adapters without false positives', () => {
+    const dir = makeTmp();
+
+    // PI/OMP: generic custom_message + mem0 tool call + ordinary bash
+    const piFile = path.join(dir, 'pi-generic-mem.jsonl');
+    fs.writeFileSync(
+      piFile,
+      [
+        { type: 'custom_message', customType: 'shared-memory', content: 'prior context' },
+        {
+          type: 'message',
+          timestamp: '2026-12-22T10:00:05.000Z',
+          message: {
+            role: 'assistant',
+            content: [
+              { type: 'toolCall', id: 'c1', name: 'mem0_search', arguments: { query: 'auth' } },
+              { type: 'toolCall', id: 'c2', name: 'bash', arguments: { command: 'ls' } },
+              { type: 'toolCall', id: 'c3', name: 'read_file', arguments: { path: 'src/index.ts' } },
+            ],
+          },
+        },
+      ]
+        .map((l) => JSON.stringify(l))
+        .join('\n'),
+    );
+    const piRes = getAdapter('omp').parse(piFile);
+    expect(piRes.autoPurityHints).toContain('shared_memory_message:shared-memory');
+    expect(piRes.autoPurityHints).toContain('shared_memory_tool:mem0_search');
+    expect(piRes.autoPurityHints).toHaveLength(2);
+
+    // Claude Code: openmemory hook + MCP memory tool + ordinary Read
+    const claudeFile = path.join(dir, 'claude-generic-mem.jsonl');
+    fs.writeFileSync(
+      claudeFile,
+      [
+        { type: 'attachment', timestamp: '2026-10-15T06:00:00.000Z', attachment: { command: 'openmemory hook' } },
+        { type: 'attachment', timestamp: '2026-10-15T06:00:01.000Z', attachment: { hookName: 'pre-session', command: 'run-memory-hook' } },
+        {
+          type: 'assistant',
+          timestamp: '2026-10-15T06:00:10.000Z',
+          message: {
+            model: 'claude-sonnet',
+            content: [
+              { type: 'tool_use', name: 'mcp__memory__read_graph', input: {} },
+              { type: 'tool_use', name: 'Read', input: { path: 'README.md' } },
+            ],
+          },
+        },
+      ]
+        .map((l) => JSON.stringify(l))
+        .join('\n'),
+    );
+    const claudeRes = getAdapter('claude-code').parse(claudeFile);
+    expect(claudeRes.autoPurityHints).toContain('shared_memory_hook:openmemory');
+    expect(claudeRes.autoPurityHints).toContain('shared_memory_hook:pre-session');
+    expect(claudeRes.autoPurityHints).toContain('shared_memory_tool:mcp__memory__read_graph');
+    expect(claudeRes.autoPurityHints).toHaveLength(3);
+
+    // Codex: MCP memory function_call + ordinary tool
+    const codexFile = path.join(dir, 'codex-generic-mem.jsonl');
+    fs.writeFileSync(
+      codexFile,
+      [
+        { type: 'response_item', timestamp: '2026-12-22T09:00:03.000Z', payload: { type: 'function_call', name: 'mcp__memory__search_nodes', arguments: { query: 'x' } } },
+        { type: 'response_item', timestamp: '2026-12-22T09:00:04.000Z', payload: { type: 'function_call', name: 'shell', arguments: { cmd: 'git status' } } },
+      ]
+        .map((l) => JSON.stringify(l))
+        .join('\n'),
+    );
+    const codexRes = getAdapter('codex').parse(codexFile);
+    expect(codexRes.autoPurityHints).toEqual(['shared_memory_tool:mcp__memory__search_nodes']);
+
+    // OpenCode: recall_memory tool + ordinary read_file
+    const ocDbPath = path.join(dir, 'opencode-mem.db');
+    const ocDb = new DatabaseSync(ocDbPath);
+    ocDb.exec(`
+      CREATE TABLE session (id TEXT PRIMARY KEY, directory TEXT, time_created INTEGER, time_updated INTEGER);
+      CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, data TEXT);
+      CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT, session_id TEXT, time_created INTEGER, data TEXT);
+    `);
+    ocDb.prepare('INSERT INTO session VALUES (?, ?, ?, ?)').run('s2', '/repo', 1000, 5000);
+    ocDb.prepare('INSERT INTO message VALUES (?, ?, ?, ?)').run('m1', 's2', 2000, JSON.stringify({ role: 'assistant' }));
+    ocDb.prepare('INSERT INTO part VALUES (?, ?, ?, ?, ?)').run('p1', 'm1', 's2', 2100, JSON.stringify({ type: 'tool', tool: 'recall_memory', state: { status: 'completed', input: {} } }));
+    ocDb.prepare('INSERT INTO part VALUES (?, ?, ?, ?, ?)').run('p2', 'm1', 's2', 2200, JSON.stringify({ type: 'tool', tool: 'read_file', state: { status: 'completed', input: {} } }));
+    ocDb.close();
+
+    const ocRes = getAdapter('opencode').parse(ocDbPath, { sessionId: 's2' });
+    expect(ocRes.autoPurityHints).toEqual(['shared_memory_tool:recall_memory']);
   });
 });
 

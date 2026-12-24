@@ -42,12 +42,14 @@ Reliable model selection ultimately comes from **long-term evidence accumulated 
 
 | Harness | Max Tier | Full Thinking | Reasoning Tokens | Model Latency | Cost | Adapter |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: |
-| `pi` | **L3** | Yes | Yes | Yes | Yes | Built-in (+ Memorix hint) |
+| `pi` | **L3** | Yes | Yes | Yes | Yes | Built-in |
 | `omp` | **L3** | Yes | Yes | Yes (+ TTFT) | Yes | Built-in |
 | `codex` | **L2/L3** | When summarized | Version-dependent | Partial | Partial | Built-in |
-| `claude-code` | **L2/L3** | Yes | Partial | Partial | Estimated | Built-in (+ Memorix hint) |
+| `claude-code` | **L2/L3** | Yes | Partial | Partial | Estimated | Built-in |
 | `opencode` | **L2/L3** | Model-dependent | Partial | Partial | Yes | Built-in (read-only `opencode.db`) |
 | `antigravity` / `deepseek-harness` / `zcode` / `kimi-code` / `cursor` / `minimax-code` / `generic` | **L1/L2** | Usually No | Usually No | Manual | Estimated | Generic git + metadata |
+
+> Note: Built-in L2/L3 adapters include generic heuristic detection for cross-agent/worktree shared-memory injections, hooks, and tool calls (e.g. Memorix, Mem0, OpenMemory, MCP memory servers) to assist purity auditing (`clean` / `partial-leak` / `tainted`).
 
 ---
 

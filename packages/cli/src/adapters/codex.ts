@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import type { ThinkingTurn } from '@llm-eval-hub/schema';
 import {
   computeThinkingStats,
+  detectSharedMemoryToolHint,
   redactText,
   summarizeToolArgs,
   type AdapterParseOptions,
@@ -60,6 +61,7 @@ export const codexAdapter: TraceAdapter = {
     let reasoningTokens: number | undefined;
     let totalTokens: number | undefined;
     let toolCallCount = 0;
+    const purityHints = new Set<string>();
     const turns: ThinkingTurn[] = [];
 
     for (const line of lines) {
@@ -117,6 +119,8 @@ export const codexAdapter: TraceAdapter = {
             });
           }
         } else if (p.type === 'function_call') {
+          const toolHint = detectSharedMemoryToolHint(p.name);
+          if (toolHint) purityHints.add(toolHint);
           toolCallCount += 1;
           turns.push({
             turn: turns.length + 1,
@@ -162,7 +166,7 @@ export const codexAdapter: TraceAdapter = {
       avgThinkChars: thinkStats.avgThinkChars,
       peakThinkChars: thinkStats.peakThinkChars,
       thinkingTurns: includeThinking && turns.length > 0 ? turns : undefined,
-      autoPurityHints: [],
+      autoPurityHints: [...purityHints],
     };
   },
 };

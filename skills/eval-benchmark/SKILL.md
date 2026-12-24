@@ -26,7 +26,7 @@ Use this skill whenever benchmarking **2 or more comparative runs** (different m
 - Record orthogonal metadata: `complexity` (`S|M|L|XL`), `clarity` (`spec-clear|ambiguous`), `repoType` (`greenfield|brownfield|non-code`), `tags` (tech stack / domain keywords), `experimentMode` (`model-controlled | harness-controlled | matrix-mixed`), and `orchestrator`.
 
 ### Step 2 — Run Isolation Checklist
-Verify every item in [`references/isolation-checklist.md`](references/isolation-checklist.md) before launching workers. Assign `purity` (`clean` | `partial-leak` | `tainted`) per run honestly based on observed facts (including automatic `memorix` hints emitted by `eval-hub collect`).
+Verify every item in [`references/isolation-checklist.md`](references/isolation-checklist.md) before launching workers. Assign `purity` (`clean` | `partial-leak` | `tainted`) per run honestly based on observed facts (including automatic shared-memory contamination hints emitted by `eval-hub collect` for cross-agent/worktree memory tools, hooks, or MCP memory servers).
 
 ### Step 3 — Execute Comparative Runs
 Give every run the **exact same zero-guidance prompt** from the same `baseCommit` (or identical task input for non-code tasks). Record `interactionMode` (`zero-touch` or `human-in-the-loop`).

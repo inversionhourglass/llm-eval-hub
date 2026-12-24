@@ -80,7 +80,14 @@ function classifyPurity(note: string | undefined): { purity: PurityLevel; note?:
   if (cleaned.includes('检索并阅读了前序记忆')) {
     return { purity: 'tainted', note: cleaned };
   }
-  if (cleaned.includes('主动规避') || cleaned.includes('邻近 worktree') || cleaned.includes('memorix context')) {
+  const lower = cleaned.toLowerCase();
+  if (
+    cleaned.includes('主动规避') ||
+    cleaned.includes('邻近 worktree') ||
+    cleaned.includes('共享记忆') ||
+    lower.includes('shared memory') ||
+    lower.includes('memorix context')
+  ) {
     return { purity: 'partial-leak', note: cleaned };
   }
   return { purity: 'clean', note: cleaned };

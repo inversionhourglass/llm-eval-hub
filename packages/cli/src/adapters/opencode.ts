@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type { ThinkingToolCall, ThinkingTurn } from '@llm-eval-hub/schema';
 import {
   computeThinkingStats,
+  detectSharedMemoryToolHint,
   redactText,
   summarizeToolArgs,
   type AdapterParseOptions,
@@ -80,6 +81,7 @@ export const opencodeAdapter: TraceAdapter = {
       let costTotal = 0;
       let toolCallCount = 0;
       let toolErrorCount = 0;
+      const purityHints = new Set<string>();
       const turns: ThinkingTurn[] = [];
 
       for (const m of messages) {
@@ -114,11 +116,14 @@ export const opencodeAdapter: TraceAdapter = {
           } else if (p.type === 'text' && typeof p.text === 'string') {
             textParts.push(redactText(p.text, redactPrefixes));
           } else if (p.type === 'tool') {
+            const toolName = typeof p.tool === 'string' ? p.tool : 'tool';
+            const toolHint = detectSharedMemoryToolHint(typeof p.tool === 'string' ? p.tool : undefined);
+            if (toolHint) purityHints.add(toolHint);
             const state = p.state as { status?: string; input?: unknown } | undefined;
             const isError = state?.status === 'error';
             if (isError) toolErrorCount += 1;
             tools.push({
-              name: typeof p.tool === 'string' ? p.tool : 'tool',
+              name: toolName,
               summary: redactText(summarizeToolArgs(state?.input), redactPrefixes),
               isError,
             });
@@ -163,7 +168,7 @@ export const opencodeAdapter: TraceAdapter = {
         avgThinkChars: thinkStats.avgThinkChars,
         peakThinkChars: thinkStats.peakThinkChars,
         thinkingTurns: includeThinking && turns.length > 0 ? turns : undefined,
-        autoPurityHints: [],
+        autoPurityHints: [...purityHints],
       };
     } finally {
       db.close();

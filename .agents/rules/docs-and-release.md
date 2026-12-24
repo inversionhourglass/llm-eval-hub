@@ -2,6 +2,7 @@
 
 - **Bilingual Docs**: Keep `README.md` (Chinese) and `README.en.md` (English) aligned on architecture, CLI flags, Harness Capability Matrix, and Docker/local usage.
 - **No Orchestrator Lock-In**: In `skills/eval-benchmark/`, recommend Orca Orchestration as the default automated option while always maintaining clear instructions for manual multi-worktree runs and other orchestrators.
+- **No Memory-Tool Lock-In**: Keep docs, rules, skills, and adapter contamination hints generalized for any cross-agent/worktree global memory tool; cite specific tools (e.g. Memorix, Mem0, OpenMemory) only as examples.
 - **Single-Package Distribution**: `packages/cli` publishes as `llm-eval-hub` (`bin: eval-hub`), bundling `@llm-eval-hub/schema`, `@llm-eval-hub/server`, `apps/web/dist`, and `skills/eval-benchmark` via `esbuild` with ZERO `workspace:*` runtime dependencies.
 - **Version Lockstep**: Bump versions exclusively via `pnpm version:sync <semver>` so root, `schema`, `cli`, `server`, and `web` stay in sync.
 - **Unified Tag-Driven Release Contract**:

@@ -91,3 +91,56 @@ export function computeThinkingStats(turns: readonly ThinkingTurn[]): {
     peakThinkChars: peak > 0 ? peak : undefined,
   };
 }
+
+const KNOWN_MEMORY_TOOL_RE =
+  /(?:^|[^a-z0-9])(memorix|mem0|openmemory|graphiti|supermemory|cognee|cipher|letta|memgpt|claude[-_]?mem|basic[-_]?memory|memory[-_]?bank|mcp[-_]?memory)(?:[^a-z0-9]|$)/i;
+const GENERIC_MEMORY_CUSTOM_TYPE_RE = /(?:^|[-_.:/])memory(?:$|[-_.:/])/i;
+const GENERIC_MEMORY_HOOK_RE = /\bmemory[-_](?:hook|sync|inject|context|recall|search|store|mcp)\b/i;
+const GENERIC_MEMORY_TOOL_NAME_RE = /(?:^mcp[-_].*memory|^memory[-_]|[-_]memory(?:[-_]|$))/i;
+
+function sanitizeHintToken(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._:-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 64);
+}
+
+export function detectSharedMemoryMessageHint(customType: string | undefined): string | undefined {
+  if (!customType) return undefined;
+  if (!KNOWN_MEMORY_TOOL_RE.test(customType) && !GENERIC_MEMORY_CUSTOM_TYPE_RE.test(customType)) {
+    return undefined;
+  }
+  const token = sanitizeHintToken(customType);
+  return token ? `shared_memory_message:${token}` : 'shared_memory_message:memory';
+}
+
+export function detectSharedMemoryHookHint(
+  command: string | undefined,
+  hookName?: string,
+): string | undefined {
+  const candidates = [command, hookName].filter((s): s is string => typeof s === 'string' && s.length > 0);
+  if (candidates.length === 0) return undefined;
+  for (const text of candidates) {
+    const knownMatch = text.match(KNOWN_MEMORY_TOOL_RE);
+    if (knownMatch?.[1]) {
+      const token = sanitizeHintToken(knownMatch[1]);
+      return token ? `shared_memory_hook:${token}` : 'shared_memory_hook:memory';
+    }
+  }
+  if (candidates.some((text) => GENERIC_MEMORY_HOOK_RE.test(text))) {
+    const token = hookName ? sanitizeHintToken(hookName) : '';
+    return token ? `shared_memory_hook:${token}` : 'shared_memory_hook:memory';
+  }
+  return undefined;
+}
+
+export function detectSharedMemoryToolHint(toolName: string | undefined): string | undefined {
+  if (!toolName) return undefined;
+  if (!KNOWN_MEMORY_TOOL_RE.test(toolName) && !GENERIC_MEMORY_TOOL_NAME_RE.test(toolName)) {
+    return undefined;
+  }
+  const token = sanitizeHintToken(toolName);
+  return token ? `shared_memory_tool:${token}` : 'shared_memory_tool:memory';
+}

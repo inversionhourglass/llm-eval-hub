@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import type { ThinkingToolCall, ThinkingTurn } from '@llm-eval-hub/schema';
 import {
   computeThinkingStats,
+  detectSharedMemoryHookHint,
+  detectSharedMemoryToolHint,
   redactText,
   summarizeToolArgs,
   type AdapterParseOptions,
@@ -73,8 +75,9 @@ export const claudeCodeAdapter: TraceAdapter = {
           if (lastTs === undefined || ms > lastTs) lastTs = ms;
         }
       }
-      if (obj.type === 'attachment' && obj.attachment?.command?.toLowerCase().includes('memorix')) {
-        purityHints.add('memorix_hook');
+      if (obj.type === 'attachment') {
+        const hint = detectSharedMemoryHookHint(obj.attachment?.command, obj.attachment?.hookName);
+        if (hint) purityHints.add(hint);
       }
       if (obj.type === 'user' && Array.isArray(obj.message?.content)) {
         for (const c of obj.message.content) {
@@ -102,6 +105,8 @@ export const claudeCodeAdapter: TraceAdapter = {
         } else if (c.type === 'text' && c.text) {
           textParts.push(redactText(c.text, redactPrefixes));
         } else if (c.type === 'tool_use') {
+          const toolHint = detectSharedMemoryToolHint(c.name);
+          if (toolHint) purityHints.add(toolHint);
           tools.push({
             name: c.name ?? 'tool_use',
             summary: redactText(summarizeToolArgs(c.input), redactPrefixes),
