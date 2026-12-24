@@ -22,6 +22,7 @@
 5. **Comparative Benchmarks Only**: Every experiment MUST have `runs.length >= 2`. Reject single-run ingests.
 6. **Domain Isolation & Decoupled Evaluations**: Never mix different canonical domains in the primary leaderboard. Keep `runs` and `evaluations` decoupled so human calibration never overwrites original judge scores.
 7. **Bilingual Parity**: Every user-facing string in `apps/web` MUST exist in both `zh-CN` and `en`. Never commit `/data/`, `*.db`, `*.gz`, or `.env`.
+8. **Storage & Migration Disclosure**: Whenever a change touches SQLite schema/data semantics, `hub_settings`, or `/data/artifacts/` layout, explicitly notify the developer in the response whether existing persisted data is affected and provide concrete migration/backfill guidance (or confirm zero-migration backward compatibility).
 
 ## Standard Commands
 

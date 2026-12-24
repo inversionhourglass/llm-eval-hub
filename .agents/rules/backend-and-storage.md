@@ -13,3 +13,4 @@
 - **Decoupled Evaluations**: Adding a `human-calibrated` or secondary `llm-judge` evaluation MUST preserve prior evaluations untouched and update `is_primary` explicitly.
 - **Optional Write Protection**: If `HUB_API_TOKEN` is configured, require `Authorization: Bearer <token>` on all mutating routes (`POST/PUT/PATCH/DELETE`).
 - **Path Safety**: Validate `experimentId` and `runKey` before constructing filesystem paths under `artifacts/` to prevent path traversal.
+- **Storage & Migration Disclosure**: Any change affecting SQLite DDL/migrations, persisted column formats (e.g. timestamps, JSON payloads), `hub_settings` keys, or `/data/artifacts/` file layout MUST be called out explicitly to the developer in the final summary—stating (a) what storage layer changed, (b) whether existing `/data/` records remain backward-compatible, and (c) exact idempotent migration/backfill steps if action is required.
