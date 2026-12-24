@@ -6,12 +6,27 @@ import { AlertTriangle, Award, Download, Gauge, ShieldCheck, Zap } from 'lucide-
 import type { EChartsOption } from 'echarts';
 import { EChart } from '../components/EChart.js';
 import {
+  DEFAULT_TIME_RANGE,
+  TimeRangeBar,
+  resolveTimeRangeQuery,
+  type TimeRangeValue,
+} from '../components/TimeRangeBar.js';
+import {
   apiJson,
   type DomainSummaryItem,
+  type EntityDrift,
   type ExperimentSummaryItem,
   type LeaderboardRow,
   type OverviewResponse,
+  type TimeBucket,
 } from '../lib/api.js';
+
+const TREND_COLORS = ['#38bdf8', '#34d399', '#fbbf24', '#a78bfa', '#fb7185', '#60a5fa'];
+
+function formatSigned(val: number | null | undefined, suffix = ''): string {
+  if (val === null || val === undefined) return '—';
+  return `${val > 0 ? '+' : ''}${val}${suffix}`;
+}
 
 export function OverviewRecommenderPage() {
   const { t, i18n } = useTranslation();
@@ -28,13 +43,22 @@ export function OverviewRecommenderPage() {
   const [blindOnly, setBlindOnly] = useState(false);
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [paretoX, setParetoX] = useState<'modelDurationSec' | 'wallClockSec' | 'costUsd' | 'reasoningTokens'>('modelDurationSec');
+  const [timeRange, setTimeRange] = useState<TimeRangeValue>(DEFAULT_TIME_RANGE);
+  const [trendMetric, setTrendMetric] = useState<'avgRelativeMargin' | 'avgScore' | 'winRate'>('avgRelativeMargin');
+  const [trendBucket, setTrendBucket] = useState<TimeBucket>('auto');
+
+  const resolvedDateRange = useMemo(() => resolveTimeRangeQuery(timeRange), [timeRange]);
 
   const domainSummaryQuery = useQuery({
-    queryKey: ['domain-summary', mergeProviders],
-    queryFn: () =>
-      apiJson<DomainSummaryItem[]>(
-        `/api/analytics/domain-summary${mergeProviders ? '?mergeProviders=true' : ''}`,
-      ),
+    queryKey: ['domain-summary', mergeProviders, resolvedDateRange.dateFrom, resolvedDateRange.dateTo],
+    queryFn: () => {
+      const p = new URLSearchParams();
+      if (mergeProviders) p.set('mergeProviders', 'true');
+      if (resolvedDateRange.dateFrom) p.set('dateFrom', resolvedDateRange.dateFrom);
+      if (resolvedDateRange.dateTo) p.set('dateTo', resolvedDateRange.dateTo);
+      const qs = p.toString();
+      return apiJson<DomainSummaryItem[]>(`/api/analytics/domain-summary${qs ? `?${qs}` : ''}`);
+    },
   });
 
   const queryParams = useMemo(() => {
@@ -43,6 +67,7 @@ export function OverviewRecommenderPage() {
     p.set('sliceMode', sliceMode);
     p.set('purity', purityMode);
     p.set('paretoX', paretoX);
+    p.set('bucket', trendBucket);
     if (harness) p.set('harness', harness);
     if (canonicalModel) p.set('canonicalModel', canonicalModel);
     if (provider) p.set('provider', provider);
@@ -50,8 +75,10 @@ export function OverviewRecommenderPage() {
     if (judgeModel) p.set('judgeModel', judgeModel);
     if (blindOnly) p.set('judgingMode', 'blind');
     if (selectedTags.length > 0) p.set('tags', selectedTags.join(','));
+    if (resolvedDateRange.dateFrom) p.set('dateFrom', resolvedDateRange.dateFrom);
+    if (resolvedDateRange.dateTo) p.set('dateTo', resolvedDateRange.dateTo);
     return p.toString();
-  }, [domain, sliceMode, purityMode, paretoX, harness, canonicalModel, provider, mergeProviders, judgeModel, blindOnly, selectedTags]);
+  }, [domain, sliceMode, purityMode, paretoX, trendBucket, harness, canonicalModel, provider, mergeProviders, judgeModel, blindOnly, selectedTags, resolvedDateRange]);
 
   const overviewQuery = useQuery({
     queryKey: ['overview', queryParams],
@@ -59,8 +86,14 @@ export function OverviewRecommenderPage() {
   });
 
   const expListQuery = useQuery({
-    queryKey: ['experiments', domain],
-    queryFn: () => apiJson<ExperimentSummaryItem[]>(`/api/experiments?domain=${encodeURIComponent(domain)}`),
+    queryKey: ['experiments', domain, resolvedDateRange.dateFrom, resolvedDateRange.dateTo],
+    queryFn: () => {
+      const p = new URLSearchParams();
+      p.set('domain', domain);
+      if (resolvedDateRange.dateFrom) p.set('dateFrom', resolvedDateRange.dateFrom);
+      if (resolvedDateRange.dateTo) p.set('dateTo', resolvedDateRange.dateTo);
+      return apiJson<ExperimentSummaryItem[]>(`/api/experiments?${p.toString()}`);
+    },
   });
 
   const overview = overviewQuery.data;
@@ -136,8 +169,97 @@ export function OverviewRecommenderPage() {
     };
   }, [overview?.pareto, paretoX, t]);
 
+  const trendOption: EChartsOption = useMemo(() => {
+    const ts = overview?.timeSeries;
+    const buckets = ts?.buckets ?? [];
+    const series = (ts?.series ?? []).map((s, idx) => ({
+      name: s.displayLabel,
+      type: 'line' as const,
+      smooth: true,
+      connectNulls: true,
+      symbolSize: 7,
+      lineStyle: { width: 2.2, color: TREND_COLORS[idx % TREND_COLORS.length] },
+      itemStyle: { color: TREND_COLORS[idx % TREND_COLORS.length] },
+      data: s.points.map((pt) => (pt ? pt[trendMetric] : null)),
+    }));
+    return {
+      backgroundColor: 'transparent',
+      tooltip: { trigger: 'axis' },
+      legend: { top: 0, textStyle: { color: '#cbd5e1', fontSize: 11 } },
+      grid: { left: 52, right: 24, top: 44, bottom: 32 },
+      xAxis: {
+        type: 'category',
+        data: buckets,
+        axisLabel: { color: '#cbd5e1' },
+      },
+      yAxis: {
+        type: 'value',
+        scale: trendMetric === 'avgScore',
+        axisLabel: { color: '#94a3b8' },
+        splitLine: { lineStyle: { color: 'rgba(148,163,184,0.12)' } },
+      },
+      series,
+    };
+  }, [overview?.timeSeries, trendMetric]);
+
   const toggleTag = (tag: string) => {
     setSelectedTags((prev) => (prev.includes(tag) ? prev.filter((x) => x !== tag) : [...prev, tag]));
+  };
+
+  const driftStatusMeta = (status: EntityDrift['status']) => {
+    if (status === 'degraded') {
+      return {
+        cls: 'border-rose-500/40 bg-rose-500/15 text-rose-300',
+        label: t('drift.statusDegraded'),
+      };
+    }
+    if (status === 'watch') {
+      return {
+        cls: 'border-amber-500/40 bg-amber-500/15 text-amber-300',
+        label: t('drift.statusWatch'),
+      };
+    }
+    if (status === 'improved') {
+      return {
+        cls: 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300',
+        label: t('drift.statusImproved'),
+      };
+    }
+    if (status === 'stable') {
+      return {
+        cls: 'border-slate-600/60 bg-slate-800/70 text-slate-300',
+        label: t('drift.statusStable'),
+      };
+    }
+    return {
+      cls: 'border-slate-700/60 bg-slate-900/70 text-slate-400',
+      label: t('drift.statusInsufficient'),
+    };
+  };
+
+  const buildDriftTooltip = (d: EntityDrift): string => {
+    const lines = [
+      `${t('drift.tooltipRecent')} (n=${d.recent.experimentCount}): ${t('drift.relMargin')} ${formatSigned(d.recent.avgRelativeMargin)} · ${t('drift.avgScore')} ${d.recent.avgScore ?? '—'} · ${t('drift.winRate')} ${d.recent.winRate ?? '—'}% · ${t('drift.failRate')} ${d.recent.failRate ?? '—'}%`,
+      `${t('drift.tooltipBaseline')} (n=${d.baseline.experimentCount}): ${t('drift.relMargin')} ${formatSigned(d.baseline.avgRelativeMargin)} · ${t('drift.avgScore')} ${d.baseline.avgScore ?? '—'} · ${t('drift.winRate')} ${d.baseline.winRate ?? '—'}% · ${t('drift.failRate')} ${d.baseline.failRate ?? '—'}%`,
+    ];
+    if (d.judgeMismatch) lines.push(t('drift.judgeMismatchHint'));
+    return lines.join('\n');
+  };
+
+  const buildEntityHref = (item: {
+    canonicalModelId: string | null;
+    provider: string | null;
+    harness: string | null;
+  }): string | null => {
+    if (item.canonicalModelId) {
+      return `/profiles/model/${encodeURIComponent(item.canonicalModelId)}${
+        item.provider ? `?provider=${encodeURIComponent(item.provider)}` : ''
+      }`;
+    }
+    if (item.harness) {
+      return `/profiles/harness/${encodeURIComponent(item.harness)}`;
+    }
+    return null;
   };
 
   const confBadge = (level: LeaderboardRow['confidenceLevel'], n: number) => {
@@ -301,6 +423,10 @@ export function OverviewRecommenderPage() {
           </label>
         </div>
 
+        <div className="border-t border-slate-800/80 pt-3">
+          <TimeRangeBar value={timeRange} onChange={setTimeRange} />
+        </div>
+
         <div className="flex flex-wrap items-center gap-2.5 border-t border-slate-800/80 pt-3">
           <label
             className={`flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-200 ${
@@ -348,6 +474,77 @@ export function OverviewRecommenderPage() {
         <div className="flex items-center gap-2 rounded-xl border border-rose-400/30 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200">
           <AlertTriangle className="h-4 w-4 shrink-0" />
           <span>{t('overview.taintedWarn')}</span>
+        </div>
+      )}
+      {overview && overview.driftSummary.alerts.length > 0 && (
+        <div className="rounded-xl border border-rose-400/30 bg-rose-500/10 px-4 py-3 text-xs text-slate-100">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 font-semibold text-rose-200">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <span>
+                {t('drift.bannerTitle', {
+                  from: overview.driftSummary.recentWindow.from.slice(0, 10),
+                  to: overview.driftSummary.recentWindow.to.slice(0, 10),
+                })}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 text-[11px] tabular-nums">
+              {overview.driftSummary.degradedCount > 0 && (
+                <span className="rounded-full border border-rose-400/40 bg-rose-500/20 px-2 py-0.5 text-rose-200">
+                  {t('drift.degradedCount', { count: overview.driftSummary.degradedCount })}
+                </span>
+              )}
+              {overview.driftSummary.watchCount > 0 && (
+                <span className="rounded-full border border-amber-400/40 bg-amber-500/20 px-2 py-0.5 text-amber-200">
+                  {t('drift.watchCount', { count: overview.driftSummary.watchCount })}
+                </span>
+              )}
+            </div>
+          </div>
+          <div className="mt-2.5 flex flex-wrap gap-2">
+            {overview.driftSummary.alerts.map((alert) => {
+              const meta = driftStatusMeta(alert.status);
+              const href = buildEntityHref(alert);
+              const content = (
+                <>
+                  <span className={`rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${meta.cls}`}>
+                    {meta.label}
+                  </span>
+                  <span className="font-semibold text-slate-100">{alert.displayLabel}</span>
+                  <span className="text-rose-200 tabular-nums">
+                    Δ {formatSigned(alert.deltaRelativeMargin)}
+                  </span>
+                  <span className="text-slate-400 tabular-nums">
+                    {t('drift.samplesPair', {
+                      recent: alert.recent.experimentCount,
+                      baseline: alert.baseline.experimentCount,
+                    })}
+                  </span>
+                  {alert.judgeMismatch && (
+                    <span className="text-amber-300" title={t('drift.judgeMismatchHint')}>*</span>
+                  )}
+                </>
+              );
+              return href ? (
+                <Link
+                  key={alert.entityKey}
+                  to={href}
+                  title={buildDriftTooltip(alert)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-950/80 px-2.5 py-1.5 hover:border-sky-400/50"
+                >
+                  {content}
+                </Link>
+              ) : (
+                <span
+                  key={alert.entityKey}
+                  title={buildDriftTooltip(alert)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-950/80 px-2.5 py-1.5"
+                >
+                  {content}
+                </span>
+              );
+            })}
+          </div>
         </div>
       )}
 
@@ -423,6 +620,7 @@ export function OverviewRecommenderPage() {
                     <th className="px-3 py-2.5 text-right">{t('overview.colLatency')}</th>
                     <th className="px-3 py-2.5 text-right">{t('overview.colReasonTok')}</th>
                     <th className="px-3 py-2.5 text-right">{t('overview.colCost')}</th>
+                    <th className="px-3 py-2.5">{t('overview.colDrift')}</th>
                     <th className="px-3 py-2.5">{t('overview.colSamples')}</th>
                   </tr>
                 </thead>
@@ -499,6 +697,22 @@ export function OverviewRecommenderPage() {
                           ? `$${row.avgCostUsd.toFixed(3)}${row.costIsEstimated ? '~' : ''}`
                           : '—'}
                       </td>
+                      <td className="px-3 py-2.5">
+                        {row.drift ? (() => {
+                          const meta = driftStatusMeta(row.drift.status);
+                          return (
+                            <span
+                              title={buildDriftTooltip(row.drift)}
+                              className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] tabular-nums ${meta.cls}`}
+                            >
+                              <span>{meta.label}</span>
+                              {row.drift.deltaRelativeMargin !== null && (
+                                <span>{formatSigned(row.drift.deltaRelativeMargin)}</span>
+                              )}
+                            </span>
+                          );
+                        })() : '—'}
+                      </td>
                       <td className="px-3 py-2.5">{confBadge(row.confidenceLevel, row.sampleCount)}</td>
                     </tr>
                   ))}
@@ -526,6 +740,41 @@ export function OverviewRecommenderPage() {
               </div>
             </div>
             <EChart option={paretoOption} height={320} />
+          </div>
+
+          {/* Time Trend Comparison */}
+          <div className="panel p-5">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold text-slate-100">{t('overview.trendTitle')}</h2>
+              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+                <span>{t('overview.trendMetric')}:</span>
+                <select
+                  className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-100"
+                  value={trendMetric}
+                  onChange={(e) => setTrendMetric(e.target.value as typeof trendMetric)}
+                >
+                  <option value="avgRelativeMargin">{t('overview.trendMetricMargin')}</option>
+                  <option value="avgScore">{t('overview.trendMetricScore')}</option>
+                  <option value="winRate">{t('overview.trendMetricWinRate')}</option>
+                </select>
+                <span>{t('time.bucket')}:</span>
+                <select
+                  className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-100"
+                  value={trendBucket}
+                  onChange={(e) => setTrendBucket(e.target.value as TimeBucket)}
+                >
+                  <option value="auto">{t('time.bucketAuto')}</option>
+                  <option value="day">{t('time.bucketDay')}</option>
+                  <option value="week">{t('time.bucketWeek')}</option>
+                  <option value="month">{t('time.bucketMonth')}</option>
+                </select>
+              </div>
+            </div>
+            {(overview?.timeSeries.buckets.length ?? 0) === 0 ? (
+              <div className="py-10 text-center text-xs text-slate-400">{t('overview.trendEmpty')}</div>
+            ) : (
+              <EChart option={trendOption} height={320} />
+            )}
           </div>
         </>
       )}

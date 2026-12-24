@@ -410,4 +410,170 @@ describe('llm-eval-hub server API', () => {
     expect(detail.persona.avgScore).toBe(93);
     expect(detail.providerComparison).toHaveLength(2);
   });
+
+  it('normalizes timezone timestamps, filters across all endpoints by dateFrom/dateTo, detects drift, and invalidates cache on settings updates', async () => {
+    const ingestPair = async (title: string, createdAt: string, scoreA: number, scoreB: number) => {
+      const bundle: EvalBundleV1 = {
+        schemaVersion: '1.0',
+        experiment: {
+          title,
+          namespace: 'default',
+          domain: 'backend',
+          experimentMode: 'model-controlled',
+          judgingMode: 'blind',
+          interactionMode: 'zero-touch',
+          taskSummary: title,
+          complexity: 'M',
+          clarity: 'spec-clear',
+          repoType: 'brownfield',
+          tags: ['ts'],
+          orchestrator: { agent: 'orca', model: 'coord' },
+          createdAt,
+        },
+        runs: [
+          {
+            id: 'model-a',
+            label: 'Model A (high)',
+            harness: 'pi',
+            provider: 'relay',
+            rawModelId: 'model-a',
+            effortRaw: 'high',
+            telemetryTier: 'L2',
+            status: 'completed',
+            purity: 'clean',
+            humanInterventions: 0,
+            billingMode: 'api',
+          },
+          {
+            id: 'model-b',
+            label: 'Model B (high)',
+            harness: 'pi',
+            provider: 'official',
+            rawModelId: 'model-b',
+            effortRaw: 'high',
+            telemetryTier: 'L2',
+            status: 'completed',
+            purity: 'clean',
+            humanInterventions: 0,
+            billingMode: 'api',
+          },
+        ],
+        evaluations: [
+          {
+            kind: 'llm-judge',
+            isPrimary: true,
+            judge: { agent: 'antigravity', model: 'judge-v1' },
+            judgingMode: 'blind',
+            runScores: [
+              { runId: 'model-a', totalScore: scoreA, dimensionScores: { requirements: 20 }, pros: [], cons: [] },
+              { runId: 'model-b', totalScore: scoreB, dimensionScores: { requirements: 20 }, pros: [], cons: [] },
+            ],
+          },
+        ],
+      };
+      const res = await app.request('/api/ingest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(bundle),
+      });
+      expect(res.status).toBe(201);
+      return (await res.json()) as { experimentId: string };
+    };
+
+    const daysAgoIso = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+    const tzSampleDate = new Date(Date.now() - 45 * 86_400_000);
+    const tzOffsetStr = `${tzSampleDate.getUTCFullYear()}-${String(tzSampleDate.getUTCMonth() + 1).padStart(2, '0')}-${String(tzSampleDate.getUTCDate()).padStart(2, '0')}T08:00:00+08:00`;
+
+    // 3 historical experiments (45-60d ago): model-a leads strongly (+12 margin vs mean? +6 vs mean, -6 for B)
+    const expHist1 = await ingestPair('hist-1', tzOffsetStr, 92, 80);
+    await ingestPair('hist-2', daysAgoIso(52), 91, 79);
+    await ingestPair('hist-3', daysAgoIso(60), 90, 78);
+
+    // Check UTC normalization on ingest
+    const storedHist1 = db.sqlite
+      .prepare('SELECT created_at FROM experiments WHERE id = ?')
+      .get(expHist1.experimentId) as { created_at: string };
+    expect(storedHist1.created_at.endsWith('Z')).toBe(true);
+    expect(storedHist1.created_at).toContain('T00:00:00.000Z');
+
+    // 3 recent experiments (2-10d ago): model-a drops sharply relative to model-b
+    await ingestPair('rec-1', daysAgoIso(10), 74, 88);
+    await ingestPair('rec-2', daysAgoIso(6), 73, 89);
+    await ingestPair('rec-3', daysAgoIso(2), 72, 90);
+
+    // Overview detects model-a degraded + returns timeSeries
+    const ov1 = (await (
+      await app.request('/api/analytics/overview?domain=backend&sliceMode=same-agent')
+    ).json()) as {
+      driftSummary: { degradedCount: number; alerts: Array<{ canonicalModelId: string | null; status: string }> };
+      leaderboard: Array<{ canonicalModelId: string | null; drift: { status: string } | null }>;
+      timeSeries: { buckets: string[]; series: Array<{ entityKey: string }> };
+    };
+    expect(ov1.driftSummary.degradedCount).toBe(1);
+    expect(ov1.driftSummary.alerts[0]?.canonicalModelId).toBe('model-a');
+    expect(ov1.driftSummary.alerts[0]?.status).toBe('degraded');
+    expect(ov1.leaderboard.find((r) => r.canonicalModelId === 'model-a')?.drift?.status).toBe('degraded');
+    expect(ov1.timeSeries.buckets.length).toBeGreaterThanOrEqual(2);
+
+    // Date-range filtering applies across endpoints
+    const recentFrom = daysAgoIso(20).slice(0, 10);
+    const expListFiltered = (await (
+      await app.request(`/api/experiments?domain=backend&dateFrom=${recentFrom}`)
+    ).json()) as Array<{ title: string }>;
+    expect(expListFiltered).toHaveLength(3);
+
+    const domSummaryFiltered = (await (
+      await app.request(`/api/analytics/domain-summary?dateFrom=${recentFrom}`)
+    ).json()) as Array<{ domain: { id: string }; experimentCount: number }>;
+    expect(domSummaryFiltered.find((d) => d.domain.id === 'backend')?.experimentCount).toBe(3);
+
+    const profilesFiltered = (await (
+      await app.request(`/api/analytics/profiles?dateFrom=${recentFrom}`)
+    ).json()) as { models: Array<{ id: string; experimentCount: number }> };
+    expect(profilesFiltered.models.find((m) => m.id === 'model-a')?.experimentCount).toBe(3);
+
+    const scalingFiltered = (await (
+      await app.request(`/api/analytics/effort-scaling?domain=backend&dateFrom=${recentFrom}`)
+    ).json()) as { meta: { runCount: number } };
+    expect(scalingFiltered.meta.runCount).toBe(6);
+
+    const exportHtml = await (
+      await app.request(`/api/export/summary.html?domain=backend&dateFrom=${recentFrom}&lang=en`)
+    ).text();
+    expect(exportHtml).toContain(`from=${recentFrom}`);
+
+    // Entity profile returns drift & chronological timeline (6 points total)
+    const entity = (await (
+      await app.request('/api/analytics/entities/model/model-a?domain=backend&provider=relay')
+    ).json()) as {
+      drift: { status: string; deltaRelativeMargin: number | null } | null;
+      timeline: { points: Array<{ experimentTitle: string; relativeMargin: number }> };
+    };
+    expect(entity.drift?.status).toBe('degraded');
+    expect(entity.drift?.deltaRelativeMargin).toBeLessThan(-5);
+    expect(entity.timeline.points).toHaveLength(6);
+    expect(entity.timeline.points[0]?.experimentTitle).toBe('hist-3');
+    expect(entity.timeline.points[5]?.experimentTitle).toBe('rec-3');
+    // Crucial check: relativeMargin is computed against experiment peer (model-b), NOT 0!
+    expect(entity.timeline.points[0]?.relativeMargin).toBe(6);
+    expect(entity.timeline.points[5]?.relativeMargin).toBe(-9);
+
+    // Update driftDetection settings via PUT /api/settings -> cache immediately invalidates
+    const patchRes = await app.request('/api/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ driftDetection: { minSamples: 5 } }),
+    });
+    expect(patchRes.status).toBe(200);
+
+    const ov2 = (await (
+      await app.request('/api/analytics/overview?domain=backend&sliceMode=same-agent')
+    ).json()) as {
+      driftSummary: { degradedCount: number; settings: { minSamples: number } };
+      leaderboard: Array<{ canonicalModelId: string | null; drift: { status: string } | null }>;
+    };
+    expect(ov2.driftSummary.settings.minSamples).toBe(5);
+    expect(ov2.driftSummary.degradedCount).toBe(0);
+    expect(ov2.leaderboard.find((r) => r.canonicalModelId === 'model-a')?.drift?.status).toBe('insufficient');
+  });
 });

@@ -7,11 +7,14 @@ import { cors } from 'hono/cors';
 import { z } from 'zod';
 import {
   DomainDefinitionSchema,
+  DriftDetectionSettingsSchema,
   HARNESS_CAPABILITIES,
   HubSettingsSchema,
   ModelPricingSchema,
   computeGrade,
+  parseDateBoundMs,
   parseLegacyBenchmarkHtml,
+  parseTimestampMs,
   renderExperimentHtml,
   renderSummaryHtml,
   type DecisionMatrixRow,
@@ -25,6 +28,7 @@ import {
   type StoredEvaluation,
   type StoredExperiment,
   type StoredRun,
+  type TimeBucket,
   type TopicHeatmap,
 } from '@llm-eval-hub/schema';
 import type { HubDatabase } from './db/database.js';
@@ -99,6 +103,13 @@ function parseAnalyticsFilter(query: Record<string, string | undefined>): Analyt
       query.paretoX === 'costUsd' ||
       query.paretoX === 'reasoningTokens'
         ? (query.paretoX as ParetoXAxis)
+        : undefined,
+    bucket:
+      query.bucket === 'auto' ||
+      query.bucket === 'day' ||
+      query.bucket === 'week' ||
+      query.bucket === 'month'
+        ? (query.bucket as TimeBucket)
         : undefined,
     dateFrom: query.dateFrom || undefined,
     dateTo: query.dateTo || undefined,
@@ -354,6 +365,8 @@ export function createApp({ db, artifactStore, apiToken, webDistDir, version }: 
   app.get('/api/experiments', (c) => {
     const domain = c.req.query('domain');
     const namespace = c.req.query('namespace');
+    const fromMs = parseDateBoundMs(c.req.query('dateFrom'), 'start');
+    const toMs = parseDateBoundMs(c.req.query('dateTo'), 'end');
     const where: string[] = [];
     const params: string[] = [];
     if (domain) {
@@ -386,8 +399,23 @@ export function createApp({ db, artifactStore, apiToken, webDistDir, version }: 
       `)
       .all(...params) as Array<Record<string, unknown>>;
 
+    const filteredRows = rows
+      .filter((r) => {
+        if (fromMs === null && toMs === null) return true;
+        const ts = parseTimestampMs(String(r.created_at));
+        if (ts === null) return false;
+        if (fromMs !== null && ts < fromMs) return false;
+        if (toMs !== null && ts > toMs) return false;
+        return true;
+      })
+      .sort(
+        (a, b) =>
+          (parseTimestampMs(String(b.created_at)) ?? 0) -
+          (parseTimestampMs(String(a.created_at)) ?? 0),
+      );
+
     return c.json(
-      rows.map((r) => ({
+      filteredRows.map((r) => ({
         id: String(r.id),
         title: String(r.title),
         namespace: String(r.namespace),
@@ -421,6 +449,7 @@ export function createApp({ db, artifactStore, apiToken, webDistDir, version }: 
     const id = c.req.param('id');
     const info = db.sqlite.prepare('DELETE FROM experiments WHERE id = ?').run(id);
     if (info.changes === 0) return c.json({ error: 'Experiment not found' }, 404);
+    db.bumpMutationVersion();
     artifactStore.purgeExperiment(id);
     return c.json({ deleted: true, id });
   });
@@ -618,7 +647,15 @@ export function createApp({ db, artifactStore, apiToken, webDistDir, version }: 
 
   app.get('/api/analytics/domain-summary', (c) => {
     const mergeProviders = c.req.query('mergeProviders') === 'true' || c.req.query('mergeProviders') === '1';
-    return c.json(getDomainSummary(db, c.req.query('namespace') || undefined, mergeProviders));
+    return c.json(
+      getDomainSummary(
+        db,
+        c.req.query('namespace') || undefined,
+        mergeProviders,
+        c.req.query('dateFrom') || undefined,
+        c.req.query('dateTo') || undefined,
+      ),
+    );
   });
 
   app.get('/api/analytics/effort-scaling', (c) => {
@@ -628,7 +665,13 @@ export function createApp({ db, artifactStore, apiToken, webDistDir, version }: 
 
   app.get('/api/analytics/profiles', (c) => {
     const mergeProviders = c.req.query('mergeProviders') === 'true' || c.req.query('mergeProviders') === '1';
-    return c.json(listAllProfiles(db, { mergeProviders }));
+    return c.json(
+      listAllProfiles(db, {
+        mergeProviders,
+        dateFrom: c.req.query('dateFrom') || undefined,
+        dateTo: c.req.query('dateTo') || undefined,
+      }),
+    );
   });
 
   app.get('/api/analytics/entities/:type/:id', (c) => {
@@ -642,6 +685,8 @@ export function createApp({ db, artifactStore, apiToken, webDistDir, version }: 
         domain: c.req.query('domain') || undefined,
         provider: c.req.query('provider') || undefined,
         mergeProviders,
+        dateFrom: c.req.query('dateFrom') || undefined,
+        dateTo: c.req.query('dateTo') || undefined,
       }),
     );
   });
@@ -778,6 +823,7 @@ export function createApp({ db, artifactStore, apiToken, webDistDir, version }: 
           ON CONFLICT(pattern) DO UPDATE SET canonical_model_id = excluded.canonical_model_id, family = excluded.family
         `)
         .run(id, body.pattern.trim(), body.canonicalModelId.trim(), body.family ?? null, new Date().toISOString());
+      db.bumpMutationVersion();
       return c.json({ id, ...body }, 201);
     } catch (err) {
       return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
@@ -786,6 +832,7 @@ export function createApp({ db, artifactStore, apiToken, webDistDir, version }: 
 
   app.delete('/api/aliases/:id', (c) => {
     db.sqlite.prepare('DELETE FROM model_aliases WHERE id = ?').run(c.req.param('id'));
+    db.bumpMutationVersion();
     return c.json({ deleted: true });
   });
 
@@ -822,6 +869,7 @@ export function createApp({ db, artifactStore, apiToken, webDistDir, version }: 
           body.currency,
           now,
         );
+      db.bumpMutationVersion();
       return c.json({ canonicalModelId: modelId, ...body, updatedAt: now });
     } catch (err) {
       return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
@@ -830,6 +878,7 @@ export function createApp({ db, artifactStore, apiToken, webDistDir, version }: 
 
   app.delete('/api/pricing/:modelId', (c) => {
     db.sqlite.prepare('DELETE FROM model_pricing WHERE canonical_model_id = ?').run(c.req.param('modelId'));
+    db.bumpMutationVersion();
     return c.json({ deleted: true });
   });
 
@@ -838,7 +887,12 @@ export function createApp({ db, artifactStore, apiToken, webDistDir, version }: 
 
   app.put('/api/settings', async (c) => {
     try {
-      const patch = HubSettingsSchema.partial().parse(await c.req.json());
+      const patchSchema = HubSettingsSchema.omit({ driftDetection: true })
+        .partial()
+        .extend({
+          driftDetection: DriftDetectionSettingsSchema.partial().optional(),
+        });
+      const patch = patchSchema.parse(await c.req.json());
       return c.json(db.updateSettings(patch));
     } catch (err) {
       return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
@@ -869,6 +923,17 @@ export function createApp({ db, artifactStore, apiToken, webDistDir, version }: 
     const filterParts: string[] = [];
     if (filter.provider) filterParts.push(`provider=${filter.provider}`);
     filterParts.push(overview.mergeProviders ? 'providers=merged' : 'providers=separated');
+    if (filter.dateFrom) filterParts.push(`from=${filter.dateFrom}`);
+    if (filter.dateTo) filterParts.push(`to=${filter.dateTo}`);
+    const driftByEntityKey: Record<string, { status: string; deltaRelativeMargin: number | null }> = {};
+    for (const row of overview.leaderboard) {
+      if (row.drift) {
+        driftByEntityKey[row.entityKey] = {
+          status: row.drift.status,
+          deltaRelativeMargin: row.drift.deltaRelativeMargin,
+        };
+      }
+    }
     const html = renderSummaryHtml(
       {
         domain: overview.domain,
@@ -879,6 +944,12 @@ export function createApp({ db, artifactStore, apiToken, webDistDir, version }: 
         leaderboard: overview.leaderboard,
         recommendations: overview.recommendations,
         filtersSummary: filterParts.join(' · '),
+        driftSummary: {
+          degradedCount: overview.driftSummary.degradedCount,
+          watchCount: overview.driftSummary.watchCount,
+          recentWindow: overview.driftSummary.recentWindow,
+        },
+        driftByEntityKey,
       },
       { lang },
     );

@@ -201,6 +201,12 @@ export interface SummaryExportInput {
   leaderboard: LeaderboardEntry[];
   recommendations: RecommendationSpotlight;
   filtersSummary?: string;
+  driftSummary?: {
+    degradedCount: number;
+    watchCount: number;
+    recentWindow: { from: string; to: string };
+  };
+  driftByEntityKey?: Record<string, { status: string; deltaRelativeMargin: number | null }>;
 }
 
 export function renderSummaryHtml(
@@ -219,9 +225,15 @@ export function renderSummaryHtml(
       ? '按供应商区分'
       : 'providers separated';
 
+  const driftHeader = summary.driftSummary ? `<th>${isZh ? '近期趋势' : 'Trend'}</th>` : '';
   const rows = summary.leaderboard
     .map(
-      (e, idx) => `<tr>
+      (e, idx) => {
+        const d = summary.driftByEntityKey?.[e.entityKey];
+        const driftCell = summary.driftSummary
+          ? `<td>${d ? `${esc(d.status)}${d.deltaRelativeMargin !== null ? ` (${d.deltaRelativeMargin >= 0 ? '+' : ''}${d.deltaRelativeMargin})` : ''}` : '—'}</td>`
+          : '';
+        return `<tr>
       <td>#${idx + 1}</td>
       <td><strong>${esc(e.displayLabel)}</strong>${e.providers.length > 1 ? ` <small class="muted">(${e.providers.length} providers)</small>` : ''}</td>
       <td><strong>${e.elo}</strong> <small class="muted">[${e.eloLow}, ${e.eloHigh}]</small></td>
@@ -234,9 +246,16 @@ export function renderSummaryHtml(
       <td>${fmtNum(e.avgReasoningTokens)}</td>
       <td>${e.avgCostUsd !== null ? `$${e.avgCostUsd}${e.costIsEstimated ? ' ~est' : ''}` : '—'}</td>
       <td>n=${e.sampleCount} (${e.confidenceLevel})</td>
-    </tr>`,
+      ${driftCell}
+    </tr>`;
+      },
     )
     .join('\n');
+
+  const driftBanner =
+    summary.driftSummary && (summary.driftSummary.degradedCount > 0 || summary.driftSummary.watchCount > 0)
+      ? `<div class="muted" style="margin-top:8px;color:#fbbf24">${isZh ? `退化监控（${summary.driftSummary.recentWindow.from.slice(0, 10)} ~ ${summary.driftSummary.recentWindow.to.slice(0, 10)}）：疑似降智 ${summary.driftSummary.degradedCount} 项 · 观察波动 ${summary.driftSummary.watchCount} 项` : `Drift monitor (${summary.driftSummary.recentWindow.from.slice(0, 10)} ~ ${summary.driftSummary.recentWindow.to.slice(0, 10)}): ${summary.driftSummary.degradedCount} degraded · ${summary.driftSummary.watchCount} watch`}</div>`
+      : '';
 
   const spotlight = (label: string, entry: LeaderboardEntry | null) =>
     `<div class="kpi"><div class="muted">${esc(label)}</div><div class="kpi-val">${esc(entry?.displayLabel ?? '—')}</div><div class="sub">${entry ? `Elo ${entry.elo} · ${entry.avgScore} pts` : ''}</div></div>`;
@@ -265,6 +284,7 @@ export function renderSummaryHtml(
   <header class="hero">
     <h1>${esc(title)}</h1>
     <div class="muted">${esc(summary.sliceMode)} · ${esc(providerModeLabel)} · ${summary.experimentCount} experiments · ${summary.runCount} runs ${summary.filtersSummary ? `· ${esc(summary.filtersSummary)}` : ''}</div>
+    ${driftBanner}
     <div class="kpis">
       ${spotlight(isZh ? '天花板冠军' : 'Ceiling', summary.recommendations.ceiling)}
       ${spotlight(isZh ? '最稳下限' : 'Most Reliable', summary.recommendations.mostReliable)}
@@ -272,7 +292,7 @@ export function renderSummaryHtml(
       ${spotlight(isZh ? '最高性价比' : 'Best Value', summary.recommendations.bestValue)}
     </div>
   </header>
-  <div class="table-wrap"><table><thead><tr><th>#</th><th>Entity</th><th>Elo (95% CI)</th><th>Win%</th><th>Avg</th><th>Min / P10</th><th>Fail%</th><th>HardPass</th><th>Model Lat.</th><th>Reason Tok</th><th>Cost</th><th>Samples</th></tr></thead><tbody>${rows}</tbody></table></div>
+  <div class="table-wrap"><table><thead><tr><th>#</th><th>Entity</th><th>Elo (95% CI)</th><th>Win%</th><th>Avg</th><th>Min / P10</th><th>Fail%</th><th>HardPass</th><th>Model Lat.</th><th>Reason Tok</th><th>Cost</th><th>Samples</th>${driftHeader}</tr></thead><tbody>${rows}</tbody></table></div>
 </div>
 </body>
 </html>`;

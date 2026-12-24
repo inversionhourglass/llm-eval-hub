@@ -32,6 +32,9 @@ export interface AggregationRecord {
   thinkChars: number | null;
   peakThinkChars: number | null;
   hardChecks: HardChecks | null;
+  judgeModel?: string;
+  experimentMeanScore?: number;
+  experimentPairWinRate?: number;
 }
 
 export type ConfidenceLevel = 'low' | 'medium' | 'high';
@@ -269,7 +272,9 @@ export function computeLeaderboard(
 
   for (const { identity, records: group } of buckets.values()) {
     const scores = group.map((r) => r.totalScore).sort((a, b) => a - b);
-    const margins = group.map((r) => r.totalScore - (expMeans.get(r.experimentId) ?? r.totalScore));
+    const margins = group.map(
+      (r) => r.totalScore - (r.experimentMeanScore ?? expMeans.get(r.experimentId) ?? r.totalScore),
+    );
     const failCount = group.filter((r) => r.totalScore < 75 || r.status !== 'completed').length;
     const expCount = new Set(group.map((r) => r.experimentId)).size;
 

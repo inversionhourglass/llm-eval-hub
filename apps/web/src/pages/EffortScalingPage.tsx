@@ -4,6 +4,12 @@ import { useTranslation } from 'react-i18next';
 import { AlertTriangle, TrendingDown, TrendingUp } from 'lucide-react';
 import type { EChartsOption } from 'echarts';
 import { EChart } from '../components/EChart.js';
+import {
+  DEFAULT_TIME_RANGE,
+  TimeRangeBar,
+  resolveTimeRangeQuery,
+  type TimeRangeValue,
+} from '../components/TimeRangeBar.js';
 import { apiJson, type DomainDef, type EffortScalingResponse } from '../lib/api.js';
 
 const TIERS = ['none', 'low', 'medium', 'high', 'max'] as const;
@@ -16,6 +22,9 @@ export function EffortScalingPage() {
   const [provider, setProvider] = useState('');
   const [mergeProviders, setMergeProviders] = useState(false);
   const [yMetric, setYMetric] = useState<'avgScore' | 'avgReasoningTokens' | 'avgModelDurationSec' | 'avgCostUsd'>('avgScore');
+  const [timeRange, setTimeRange] = useState<TimeRangeValue>(DEFAULT_TIME_RANGE);
+
+  const resolvedDateRange = useMemo(() => resolveTimeRangeQuery(timeRange), [timeRange]);
 
   const domainsQuery = useQuery({
     queryKey: ['domains'],
@@ -23,12 +32,14 @@ export function EffortScalingPage() {
   });
 
   const scalingQuery = useQuery({
-    queryKey: ['effort-scaling', domain, provider, mergeProviders],
+    queryKey: ['effort-scaling', domain, provider, mergeProviders, resolvedDateRange.dateFrom, resolvedDateRange.dateTo],
     queryFn: () => {
       const p = new URLSearchParams();
       if (domain) p.set('domain', domain);
       if (provider) p.set('provider', provider);
       if (mergeProviders) p.set('mergeProviders', 'true');
+      if (resolvedDateRange.dateFrom) p.set('dateFrom', resolvedDateRange.dateFrom);
+      if (resolvedDateRange.dateTo) p.set('dateTo', resolvedDateRange.dateTo);
       p.set('purity', 'clean,partial-leak,tainted');
       return apiJson<EffortScalingResponse>(`/api/analytics/effort-scaling?${p.toString()}`);
     },
@@ -125,6 +136,10 @@ export function EffortScalingPage() {
             {t('effort.mergeProviders')}
           </label>
         </div>
+      </div>
+
+      <div className="panel p-3.5">
+        <TimeRangeBar value={timeRange} onChange={setTimeRange} />
       </div>
 
       {(scalingQuery.data?.regressions ?? []).length > 0 && (

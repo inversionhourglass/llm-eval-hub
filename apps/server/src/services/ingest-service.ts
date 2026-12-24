@@ -4,6 +4,7 @@ import {
   computeGrade,
   estimateCostUsd,
   normalizeEffortTier,
+  normalizeIsoTimestamp,
   resolveCanonicalModel,
   resolveCanonicalProvider,
   type DomainProposal,
@@ -177,7 +178,7 @@ export function ingestEvalBundle(
           exp.orchestrator.model,
           exp.orchestrator.effortRaw ?? null,
           hasAnySensitiveArtifact ? 1 : 0,
-          exp.createdAt,
+          normalizeIsoTimestamp(exp.createdAt) ?? now,
           now,
         );
 

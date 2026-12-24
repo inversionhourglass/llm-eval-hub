@@ -1,15 +1,20 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { RefreshCw, Upload } from 'lucide-react';
-import { apiJson, type HarnessCapItem } from '../lib/api.js';
+import { apiJson, type DriftDetectionSettings, type HarnessCapItem } from '../lib/api.js';
 
 interface SettingsData {
   domainGovernanceMode: 'strict' | 'review' | 'auto';
   acceptDiffPatch: boolean;
   acceptThinkingTrace: boolean;
   defaultPurityFilter: string[];
+  driftDetection: DriftDetectionSettings;
 }
+
+type SettingsPatch = Partial<Omit<SettingsData, 'driftDetection'>> & {
+  driftDetection?: Partial<DriftDetectionSettings>;
+};
 
 interface ProposalItem {
   id: string;
@@ -52,11 +57,27 @@ export function AdminGovernancePage() {
   const [priceIn, setPriceIn] = useState('0');
   const [priceOut, setPriceOut] = useState('0');
   const [priceReason, setPriceReason] = useState('0');
+  const [driftDays, setDriftDays] = useState('30');
+  const [driftMinSamples, setDriftMinSamples] = useState('3');
+  const [driftWarnDrop, setDriftWarnDrop] = useState('3');
+  const [driftCritDrop, setDriftCritDrop] = useState('5');
+  const [driftFailSpike, setDriftFailSpike] = useState('15');
+  const [driftSavedMsg, setDriftSavedMsg] = useState(false);
 
   const settingsQuery = useQuery({
     queryKey: ['settings'],
     queryFn: () => apiJson<SettingsData>('/api/settings'),
   });
+
+  useEffect(() => {
+    const dd = settingsQuery.data?.driftDetection;
+    if (!dd) return;
+    setDriftDays(String(dd.defaultRecentDays));
+    setDriftMinSamples(String(dd.minSamples));
+    setDriftWarnDrop(String(dd.warningMarginDrop));
+    setDriftCritDrop(String(dd.criticalMarginDrop));
+    setDriftFailSpike(String(dd.failRateSpikePp));
+  }, [settingsQuery.data?.driftDetection]);
   const proposalsQuery = useQuery({
     queryKey: ['proposals'],
     queryFn: () => apiJson<ProposalItem[]>('/api/taxonomy/proposals?status=pending'),
@@ -75,10 +96,32 @@ export function AdminGovernancePage() {
   });
 
   const updateSettings = useMutation({
-    mutationFn: (patch: Partial<SettingsData>) =>
+    mutationFn: (patch: SettingsPatch) =>
       apiJson<SettingsData>('/api/settings', { method: 'PUT', body: JSON.stringify(patch) }),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['settings'] }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['settings'] });
+      void qc.invalidateQueries({ queryKey: ['overview'] });
+      void qc.invalidateQueries({ queryKey: ['profile-detail'] });
+    },
   });
+
+  const saveDriftSettings = () => {
+    setDriftSavedMsg(false);
+    updateSettings.mutate(
+      {
+        driftDetection: {
+          defaultRecentDays: Math.max(1, Math.min(365, Math.round(Number(driftDays) || 30))),
+          minSamples: Math.max(1, Math.min(50, Math.round(Number(driftMinSamples) || 3))),
+          warningMarginDrop: Math.max(0.1, Math.min(50, Number(driftWarnDrop) || 3)),
+          criticalMarginDrop: Math.max(0.1, Math.min(50, Number(driftCritDrop) || 5)),
+          failRateSpikePp: Math.max(1, Math.min(100, Number(driftFailSpike) || 15)),
+        },
+      },
+      {
+        onSuccess: () => setDriftSavedMsg(true),
+      },
+    );
+  };
 
   const resolveProposal = useMutation({
     mutationFn: ({ id, action }: { id: string; action: 'approve-new' | 'merge-alias' | 'demote-tag' | 'reject' }) =>
@@ -389,6 +432,89 @@ export function AdminGovernancePage() {
             </table>
           </div>
         </div>
+      </div>
+
+      {/* Drift Detection Settings */}
+      <div className="panel p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-100">{t('admin.driftSettingsTitle')}</h2>
+            <p className="mt-0.5 text-xs text-slate-400">{t('admin.driftSettingsDesc')}</p>
+          </div>
+          <button
+            type="button"
+            disabled={updateSettings.isPending}
+            onClick={saveDriftSettings}
+            className="chip-btn chip-btn-active"
+          >
+            {t('admin.driftSaveBtn')}
+          </button>
+        </div>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-5 text-xs">
+          <label className="text-slate-400">
+            {t('admin.driftDefaultRecentDays')}
+            <input
+              type="number"
+              min={1}
+              max={365}
+              value={driftDays}
+              onChange={(e) => setDriftDays(e.target.value)}
+              className="mt-1 block w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100 tabular-nums"
+            />
+          </label>
+          <label className="text-slate-400">
+            {t('admin.driftMinSamples')}
+            <input
+              type="number"
+              min={1}
+              max={50}
+              value={driftMinSamples}
+              onChange={(e) => setDriftMinSamples(e.target.value)}
+              className="mt-1 block w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100 tabular-nums"
+            />
+          </label>
+          <label className="text-slate-400">
+            {t('admin.driftWarningMarginDrop')}
+            <input
+              type="number"
+              min={0.1}
+              max={50}
+              step={0.5}
+              value={driftWarnDrop}
+              onChange={(e) => setDriftWarnDrop(e.target.value)}
+              className="mt-1 block w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100 tabular-nums"
+            />
+          </label>
+          <label className="text-slate-400">
+            {t('admin.driftCriticalMarginDrop')}
+            <input
+              type="number"
+              min={0.1}
+              max={50}
+              step={0.5}
+              value={driftCritDrop}
+              onChange={(e) => setDriftCritDrop(e.target.value)}
+              className="mt-1 block w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100 tabular-nums"
+            />
+          </label>
+          <label className="text-slate-400">
+            {t('admin.driftFailRateSpikePp')}
+            <input
+              type="number"
+              min={1}
+              max={100}
+              step={1}
+              value={driftFailSpike}
+              onChange={(e) => setDriftFailSpike(e.target.value)}
+              className="mt-1 block w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100 tabular-nums"
+            />
+          </label>
+        </div>
+        {driftSavedMsg && (
+          <div className="mt-3 rounded-lg border border-emerald-400/30 bg-emerald-500/10 px-3 py-1.5 text-xs text-emerald-200">
+            {t('admin.driftSavedOk')}
+          </div>
+        )}
       </div>
 
       {/* Model Alias Registry */}

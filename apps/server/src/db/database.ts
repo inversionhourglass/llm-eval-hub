@@ -18,14 +18,20 @@ export interface HubDatabase {
   dataDir: string;
   close(): void;
   transaction<T>(fn: () => T): T;
+  getMutationVersion(): number;
+  bumpMutationVersion(): number;
   getSettings(): HubSettings;
-  updateSettings(patch: Partial<HubSettings>): HubSettings;
+  updateSettings(patch: HubSettingsPatch): HubSettings;
   listDomains(): DomainDefinition[];
   getDomain(id: string): DomainDefinition | undefined;
   upsertDomain(domain: DomainDefinition): void;
   listAliases(): ModelAlias[];
   listPricing(): ModelPricing[];
 }
+
+export type HubSettingsPatch = Partial<Omit<HubSettings, 'driftDetection'>> & {
+  driftDetection?: Partial<HubSettings['driftDetection']>;
+};
 
 export function openHubDatabase(dataDir: string): HubDatabase {
   fs.mkdirSync(dataDir, { recursive: true });
@@ -107,12 +113,23 @@ export function openHubDatabase(dataDir: string): HubDatabase {
   insertSetting.run('acceptDiffPatch', JSON.stringify(defaults.acceptDiffPatch), now);
   insertSetting.run('acceptThinkingTrace', JSON.stringify(defaults.acceptThinkingTrace), now);
   insertSetting.run('defaultPurityFilter', JSON.stringify(defaults.defaultPurityFilter), now);
+  insertSetting.run('driftDetection', JSON.stringify(defaults.driftDetection), now);
+
+  let mutationVersion = 1;
+  function getMutationVersion(): number {
+    return mutationVersion;
+  }
+  function bumpMutationVersion(): number {
+    mutationVersion += 1;
+    return mutationVersion;
+  }
 
   function transaction<T>(fn: () => T): T {
     sqlite.exec('BEGIN IMMEDIATE;');
     try {
       const result = fn();
       sqlite.exec('COMMIT;');
+      bumpMutationVersion();
       return result;
     } catch (err) {
       sqlite.exec('ROLLBACK;');
@@ -132,8 +149,16 @@ export function openHubDatabase(dataDir: string): HubDatabase {
     return HubSettingsSchema.parse(raw);
   }
 
-  function updateSettings(patch: Partial<HubSettings>): HubSettings {
-    const next = HubSettingsSchema.parse({ ...getSettings(), ...patch });
+  function updateSettings(patch: HubSettingsPatch): HubSettings {
+    const current = getSettings();
+    const next = HubSettingsSchema.parse({
+      ...current,
+      ...patch,
+      driftDetection: {
+        ...current.driftDetection,
+        ...(patch.driftDetection ?? {}),
+      },
+    });
     const stmt = sqlite.prepare(`
       INSERT INTO hub_settings (key, value_json, updated_at)
       VALUES (?, ?, ?)
@@ -145,6 +170,7 @@ export function openHubDatabase(dataDir: string): HubDatabase {
       stmt.run('acceptDiffPatch', JSON.stringify(next.acceptDiffPatch), ts);
       stmt.run('acceptThinkingTrace', JSON.stringify(next.acceptThinkingTrace), ts);
       stmt.run('defaultPurityFilter', JSON.stringify(next.defaultPurityFilter), ts);
+      stmt.run('driftDetection', JSON.stringify(next.driftDetection), ts);
     });
     return next;
   }
@@ -205,6 +231,7 @@ export function openHubDatabase(dataDir: string): HubDatabase {
         JSON.stringify(domain.dimensions),
         new Date().toISOString(),
       );
+    bumpMutationVersion();
   }
 
   function listAliases(): ModelAlias[] {
@@ -240,6 +267,8 @@ export function openHubDatabase(dataDir: string): HubDatabase {
     dataDir,
     close: () => sqlite.close(),
     transaction,
+    getMutationVersion,
+    bumpMutationVersion,
     getSettings,
     updateSettings,
     listDomains,

@@ -1,10 +1,23 @@
 import { useMemo, useState } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import type { EChartsOption } from 'echarts';
 import { EChart } from '../components/EChart.js';
-import { apiJson, type HarnessCapItem, type LeaderboardRow } from '../lib/api.js';
+import {
+  DEFAULT_TIME_RANGE,
+  TimeRangeBar,
+  resolveTimeRangeQuery,
+  type TimeRangeValue,
+} from '../components/TimeRangeBar.js';
+import {
+  apiJson,
+  type EntityDrift,
+  type EntityTimelinePoint,
+  type EntityTimelineResult,
+  type HarnessCapItem,
+  type LeaderboardRow,
+} from '../lib/api.js';
 
 interface ProfilesDirectory {
   mergeProviders: boolean;
@@ -49,17 +62,29 @@ interface EntityProfileResponse {
   telemetryDistribution: Record<string, number>;
   domainBreakdown: Array<{ domain: string; runCount: number; experimentCount: number; avgScore: number; minScore: number }>;
   rubricRadar: Array<{ id: string; labelZh: string; labelEn: string; maxWeight: number; avgScore: number; pct: number }>;
+  drift: EntityDrift | null;
+  timeline: EntityTimelineResult;
   providerComparison: LeaderboardRow[];
   peerComparison: LeaderboardRow[];
 }
 
+function formatSigned(val: number | null | undefined, suffix = ''): string {
+  if (val === null || val === undefined) return '—';
+  return `${val > 0 ? '+' : ''}${val}${suffix}`;
+}
+
 export function EntityProfilePage() {
   const { type, id } = useParams<{ type?: string; id?: string }>();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { t, i18n } = useTranslation();
   const isZh = i18n.language === 'zh-CN';
   const [tab, setTab] = useState<'models' | 'harnesses'>('models');
   const [mergeProviders, setMergeProviders] = useState(false);
+  const [timeRange, setTimeRange] = useState<TimeRangeValue>(DEFAULT_TIME_RANGE);
+  const [timelineMetric, setTimelineMetric] = useState<'relativeMargin' | 'totalScore'>('relativeMargin');
+
+  const resolvedDateRange = useMemo(() => resolveTimeRangeQuery(timeRange), [timeRange]);
 
   const selectedProvider = searchParams.get('provider') ?? '';
   const selectedDomain = searchParams.get('domain') ?? '';
@@ -72,21 +97,36 @@ export function EntityProfilePage() {
   };
 
   const dirQuery = useQuery({
-    queryKey: ['profiles-dir', mergeProviders],
-    queryFn: () =>
-      apiJson<ProfilesDirectory>(
-        `/api/analytics/profiles${mergeProviders ? '?mergeProviders=true' : ''}`,
-      ),
+    queryKey: ['profiles-dir', mergeProviders, resolvedDateRange.dateFrom, resolvedDateRange.dateTo],
+    queryFn: () => {
+      const qs = new URLSearchParams();
+      if (mergeProviders) qs.set('mergeProviders', 'true');
+      if (resolvedDateRange.dateFrom) qs.set('dateFrom', resolvedDateRange.dateFrom);
+      if (resolvedDateRange.dateTo) qs.set('dateTo', resolvedDateRange.dateTo);
+      const suffix = qs.toString() ? `?${qs.toString()}` : '';
+      return apiJson<ProfilesDirectory>(`/api/analytics/profiles${suffix}`);
+    },
   });
 
   const detailQuery = useQuery({
-    queryKey: ['profile-detail', type, id, selectedProvider, selectedDomain, mergeProviders],
+    queryKey: [
+      'profile-detail',
+      type,
+      id,
+      selectedProvider,
+      selectedDomain,
+      mergeProviders,
+      resolvedDateRange.dateFrom,
+      resolvedDateRange.dateTo,
+    ],
     enabled: Boolean(type && id),
     queryFn: () => {
       const qs = new URLSearchParams();
       if (selectedProvider && type === 'model') qs.set('provider', selectedProvider);
       if (selectedDomain) qs.set('domain', selectedDomain);
       if (mergeProviders) qs.set('mergeProviders', 'true');
+      if (resolvedDateRange.dateFrom) qs.set('dateFrom', resolvedDateRange.dateFrom);
+      if (resolvedDateRange.dateTo) qs.set('dateTo', resolvedDateRange.dateTo);
       const suffix = qs.toString() ? `?${qs.toString()}` : '';
       return apiJson<EntityProfileResponse>(
         `/api/analytics/entities/${type}/${encodeURIComponent(id ?? '')}${suffix}`,
@@ -141,12 +181,96 @@ export function EntityProfilePage() {
     };
   }, [detailQuery.data?.domainBreakdown]);
 
+  const timelineOption: EChartsOption = useMemo(() => {
+    const tl = detailQuery.data?.timeline;
+    const pts = tl?.points ?? [];
+    const labels = pts.map((pt) => pt.createdAt.slice(0, 10));
+    const scatterData = pts.map((pt, idx) => ({
+      value: [idx, timelineMetric === 'relativeMargin' ? pt.relativeMargin : pt.totalScore],
+      meta: pt,
+    }));
+    const rollingData = pts.map((pt) =>
+      timelineMetric === 'relativeMargin' ? pt.rollingAvgRelativeMargin : pt.rollingAvgScore,
+    );
+    const baselineVal =
+      timelineMetric === 'relativeMargin'
+        ? (tl?.baselineAvgRelativeMargin ?? null)
+        : (tl?.baselineAvgScore ?? null);
+
+    return {
+      backgroundColor: 'transparent',
+      tooltip: {
+        trigger: 'item',
+        formatter: (params: unknown) => {
+          const item = params as { data?: { meta?: EntityTimelinePoint }; value?: unknown };
+          const pt = item.data?.meta;
+          if (!pt) return '';
+          return `<strong>${pt.experimentTitle}</strong><br/>${pt.createdAt.slice(0, 10)} · ${pt.effortTier}<br/>${t('profiles.timelineMetricScore')}: ${pt.totalScore} (${pt.grade})<br/>${t('profiles.timelineMetricMargin')}: ${formatSigned(pt.relativeMargin)}`;
+        },
+      },
+      legend: { top: 0, textStyle: { color: '#cbd5e1', fontSize: 11 } },
+      grid: { left: 52, right: 24, top: 42, bottom: 32 },
+      xAxis: {
+        type: 'category',
+        data: labels,
+        axisLabel: { color: '#cbd5e1' },
+      },
+      yAxis: {
+        type: 'value',
+        scale: timelineMetric === 'totalScore',
+        axisLabel: { color: '#94a3b8' },
+        splitLine: { lineStyle: { color: 'rgba(148,163,184,0.12)' } },
+      },
+      series: [
+        {
+          name: timelineMetric === 'relativeMargin' ? t('profiles.timelineMetricMargin') : t('profiles.timelineMetricScore'),
+          type: 'scatter',
+          symbolSize: 11,
+          itemStyle: { color: '#38bdf8', borderColor: '#0f172a', borderWidth: 1.5 },
+          data: scatterData,
+        },
+        {
+          name: t('profiles.timelineRolling', { n: tl?.rollingWindow ?? 5 }),
+          type: 'line',
+          smooth: true,
+          symbol: 'none',
+          lineStyle: { color: '#34d399', width: 2.2 },
+          data: rollingData,
+          ...(baselineVal !== null
+            ? {
+                markLine: {
+                  symbol: 'none',
+                  lineStyle: { color: '#fbbf24', type: 'dashed', width: 1.5 },
+                  label: {
+                    color: '#fbbf24',
+                    formatter: `${t('profiles.timelineBaseline')}: ${baselineVal}`,
+                  },
+                  data: [{ yAxis: baselineVal }],
+                },
+              }
+            : {}),
+        },
+      ],
+    };
+  }, [detailQuery.data?.timeline, timelineMetric, t]);
+
+  const handleTimelineClick = (params: unknown) => {
+    const item = params as { data?: { meta?: EntityTimelinePoint } };
+    const expId = item.data?.meta?.experimentId;
+    if (expId) {
+      navigate(`/experiments/${encodeURIComponent(expId)}`);
+    }
+  };
+
   if (!type || !id) {
     return (
       <div className="space-y-6">
         <div>
           <h1 className="text-2xl font-bold text-slate-50">{t('profiles.title')}</h1>
           <p className="mt-1 text-sm text-slate-400">{t('profiles.subtitle')}</p>
+        </div>
+        <div className="panel p-3.5">
+          <TimeRangeBar value={timeRange} onChange={setTimeRange} />
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex gap-2">
@@ -250,6 +374,10 @@ export function EntityProfilePage() {
         )}
       </div>
 
+      <div className="panel p-3.5">
+        <TimeRangeBar value={timeRange} onChange={setTimeRange} />
+      </div>
+
       {p && type === 'model' && (p.availableProviders.length > 0 || p.availableDomains.length > 1) && (
         <div className="flex flex-wrap items-center justify-between gap-3">
           {p.availableProviders.length > 0 && (
@@ -298,6 +426,110 @@ export function EntityProfilePage() {
             <div className="panel p-4"><div className="text-xs text-slate-400">{t('profiles.toolsPerTurn')}</div><div className="mt-1 text-xl font-bold tabular-nums">{p.persona.avgToolsPerTurn ?? '—'}</div></div>
             <div className="panel p-4"><div className="text-xs text-slate-400">{t('profiles.toolErrorRate')}</div><div className="mt-1 text-xl font-bold tabular-nums">{p.persona.toolErrorRate !== null ? `${p.persona.toolErrorRate}%` : '—'}</div></div>
             <div className="panel p-4"><div className="text-xs text-slate-400">{t('profiles.peakThinkChars')}</div><div className="mt-1 text-xl font-bold tabular-nums">{p.persona.peakThinkChars?.toLocaleString() ?? '—'}</div></div>
+          </div>
+
+          {p.drift && (() => {
+            const status = p.drift.status;
+            const badgeCls =
+              status === 'degraded'
+                ? 'border-rose-500/40 bg-rose-500/15 text-rose-300'
+                : status === 'watch'
+                  ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                  : status === 'improved'
+                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                    : 'border-slate-600/60 bg-slate-800/70 text-slate-300';
+            const badgeLabel =
+              status === 'degraded'
+                ? t('drift.statusDegraded')
+                : status === 'watch'
+                  ? t('drift.statusWatch')
+                  : status === 'improved'
+                    ? t('drift.statusImproved')
+                    : status === 'stable'
+                      ? t('drift.statusStable')
+                      : t('drift.statusInsufficient');
+            return (
+              <div className="panel p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-semibold text-slate-100">{t('profiles.driftCardTitle')}</h2>
+                    <p className="mt-0.5 text-xs text-slate-400">
+                      {t('profiles.driftWindowHint', { domain: p.radarDomain })}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 text-xs tabular-nums">
+                    <span className={`rounded-full border px-2.5 py-0.5 font-medium ${badgeCls}`}>
+                      {badgeLabel}
+                    </span>
+                    <span className="text-slate-400">
+                      {t('drift.samplesPair', {
+                        recent: p.drift.recent.experimentCount,
+                        baseline: p.drift.baseline.experimentCount,
+                      })}
+                    </span>
+                  </div>
+                </div>
+                <div className="mt-3 grid gap-3 text-xs sm:grid-cols-2 lg:grid-cols-4 tabular-nums">
+                  <div className="rounded-lg bg-slate-900/70 p-3">
+                    <div className="text-slate-400">Δ {t('drift.relMargin')}</div>
+                    <div className={`mt-1 text-lg font-bold ${(p.drift.deltaRelativeMargin ?? 0) < 0 ? 'text-rose-300' : 'text-emerald-300'}`}>
+                      {formatSigned(p.drift.deltaRelativeMargin)}
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      {formatSigned(p.drift.recent.avgRelativeMargin)} vs {formatSigned(p.drift.baseline.avgRelativeMargin)}
+                    </div>
+                  </div>
+                  <div className="rounded-lg bg-slate-900/70 p-3">
+                    <div className="text-slate-400">Δ {t('drift.avgScore')}</div>
+                    <div className="mt-1 text-lg font-bold text-slate-100">{formatSigned(p.drift.deltaAvgScore)}</div>
+                    <div className="text-[11px] text-slate-400">
+                      {p.drift.recent.avgScore ?? '—'} vs {p.drift.baseline.avgScore ?? '—'}
+                    </div>
+                  </div>
+                  <div className="rounded-lg bg-slate-900/70 p-3">
+                    <div className="text-slate-400">Δ {t('drift.winRate')}</div>
+                    <div className="mt-1 text-lg font-bold text-slate-100">{formatSigned(p.drift.deltaWinRate, 'pp')}</div>
+                    <div className="text-[11px] text-slate-400">
+                      {p.drift.recent.winRate ?? '—'}% vs {p.drift.baseline.winRate ?? '—'}%
+                    </div>
+                  </div>
+                  <div className="rounded-lg bg-slate-900/70 p-3">
+                    <div className="text-slate-400">Δ {t('drift.failRate')}</div>
+                    <div className={`mt-1 text-lg font-bold ${(p.drift.deltaFailRate ?? 0) > 0 ? 'text-rose-300' : 'text-emerald-300'}`}>
+                      {formatSigned(p.drift.deltaFailRate, 'pp')}
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      {p.drift.recent.failRate ?? '—'}% vs {p.drift.baseline.failRate ?? '—'}%
+                    </div>
+                  </div>
+                </div>
+                {p.drift.judgeMismatch && (
+                  <div className="mt-2.5 text-[11px] text-amber-300">{t('drift.judgeMismatchHint')}</div>
+                )}
+              </div>
+            );
+          })()}
+
+          <div className="panel p-5">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-100">{t('profiles.timelineTitle')} ({p.radarDomain})</h2>
+                <p className="mt-0.5 text-xs text-slate-400">{t('profiles.timelineHint')}</p>
+              </div>
+              <select
+                className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-100"
+                value={timelineMetric}
+                onChange={(e) => setTimelineMetric(e.target.value as typeof timelineMetric)}
+              >
+                <option value="relativeMargin">{t('profiles.timelineMetricMargin')}</option>
+                <option value="totalScore">{t('profiles.timelineMetricScore')}</option>
+              </select>
+            </div>
+            {p.timeline.points.length === 0 ? (
+              <div className="py-10 text-center text-xs text-slate-400">{t('profiles.timelineEmpty')}</div>
+            ) : (
+              <EChart option={timelineOption} height={320} onChartClick={handleTimelineClick} />
+            )}
           </div>
 
           <div className="grid gap-4 lg:grid-cols-2">

@@ -95,6 +95,35 @@ export const SliceModeSchema = z.enum([
 ]);
 export type SliceMode = z.infer<typeof SliceModeSchema>;
 
+export const TimeBucketSchema = z.enum(['auto', 'day', 'week', 'month']);
+export type TimeBucket = z.infer<typeof TimeBucketSchema>;
+
+export const DriftStatusSchema = z.enum([
+  'degraded',
+  'watch',
+  'stable',
+  'improved',
+  'insufficient',
+]);
+export type DriftStatus = z.infer<typeof DriftStatusSchema>;
+
+export const DEFAULT_DRIFT_DETECTION_SETTINGS = {
+  defaultRecentDays: 30,
+  minSamples: 3,
+  warningMarginDrop: 3.0,
+  criticalMarginDrop: 5.0,
+  failRateSpikePp: 15,
+} as const;
+
+export const DriftDetectionSettingsSchema = z.object({
+  defaultRecentDays: z.number().int().min(1).max(365).default(30),
+  minSamples: z.number().int().min(1).max(50).default(3),
+  warningMarginDrop: z.number().positive().max(50).default(3.0),
+  criticalMarginDrop: z.number().positive().max(50).default(5.0),
+  failRateSpikePp: z.number().positive().max(100).default(15),
+});
+export type DriftDetectionSettings = z.infer<typeof DriftDetectionSettingsSchema>;
+
 export const ModelAliasSchema = z.object({
   id: z.string().min(1),
   pattern: z.string().min(1),
@@ -120,5 +149,8 @@ export const HubSettingsSchema = z.object({
   acceptDiffPatch: z.boolean().default(true),
   acceptThinkingTrace: z.boolean().default(true),
   defaultPurityFilter: z.array(PurityLevelSchema).default(['clean', 'partial-leak']),
+  driftDetection: DriftDetectionSettingsSchema.default({
+    ...DEFAULT_DRIFT_DETECTION_SETTINGS,
+  }),
 });
 export type HubSettings = z.infer<typeof HubSettingsSchema>;

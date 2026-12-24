@@ -4,13 +4,18 @@ import {
   EvalBundleV1Schema,
   HARNESS_CAPABILITIES,
   computeBradleyTerryElo,
+  computeDriftAnalysis,
   computeEffortScaling,
+  computeEntityTimeline,
   computeGrade,
   computeLeaderboard,
+  computeMultiEntityTimeSeries,
   computeParetoFrontier,
   computeRecommendations,
   estimateCostUsd,
   normalizeEffortTier,
+  normalizeIsoTimestamp,
+  parseDateBoundMs,
   renderExperimentHtml,
   resolveCanonicalModel,
   resolveCanonicalProvider,
@@ -397,5 +402,175 @@ describe('HTML Exporter', () => {
     expect(fullHtml).toContain('TOP_SECRET_PROMPT');
     expect(fullHtml).toContain('SECRET_DIFF_LINE');
     expect(fullHtml).toContain('SECRET_THINKING');
+  });
+});
+
+describe('Time Normalization, Drift Detection & Trends', () => {
+  const nowMs = Date.parse('2026-12-24T00:00:00.000Z');
+
+  function makeRec(overrides: Partial<AggregationRecord> & { experimentId: string; createdAt: string; canonicalModelId: string; totalScore: number }): AggregationRecord {
+    return {
+      experimentTitle: overrides.experimentId,
+      domain: 'backend',
+      runKey: `${overrides.experimentId}-${overrides.canonicalModelId}-${overrides.provider ?? 'none'}`,
+      rawModelId: overrides.canonicalModelId,
+      provider: 'official',
+      effortRaw: 'high',
+      effortTier: 'high',
+      harness: 'pi',
+      telemetryTier: 'L3',
+      status: 'completed',
+      purity: 'clean',
+      grade: computeGrade(overrides.totalScore),
+      dimensionScores: { requirements: 20 },
+      wallClockSec: 300,
+      modelDurationSec: 120,
+      reasoningTokens: 5000,
+      totalTokens: 10000,
+      reportedCostUsd: 0.2,
+      estimatedCostUsd: null,
+      turnCount: 10,
+      toolCallCount: 15,
+      toolErrorCount: 0,
+      thinkChars: 2000,
+      peakThinkChars: 500,
+      hardChecks: { buildPass: true, testsPass: true },
+      judgeModel: 'judge-v1',
+      ...overrides,
+    };
+  }
+
+  it('normalizes timezone offsets and date-only end bounds to UTC', () => {
+    expect(normalizeIsoTimestamp('2026-12-24T08:00:00+08:00')).toBe('2026-12-24T00:00:00.000Z');
+    expect(normalizeIsoTimestamp('2026-12-24')).toBe('2026-12-24T00:00:00.000Z');
+    expect(normalizeIsoTimestamp('not-a-date')).toBeNull();
+    expect(parseDateBoundMs('2026-12-24', 'start')).toBe(Date.parse('2026-12-24T00:00:00.000Z'));
+    expect(parseDateBoundMs('2026-12-24', 'end')).toBe(Date.parse('2026-12-24T23:59:59.999Z'));
+  });
+
+  it('detects degraded vs watch vs insufficient and resists task difficulty shifts', () => {
+    // 3 baseline experiments (45-55d ago), 3 recent experiments (5-15d ago)
+    const baseDates = ['2026-10-30T00:00:00Z', '2026-11-05T00:00:00Z', '2026-11-10T00:00:00Z'];
+    const recDates = ['2026-12-10T00:00:00Z', '2026-12-15T00:00:00Z', '2026-12-20T00:00:00Z'];
+
+    const degradedRecords: AggregationRecord[] = [
+      ...baseDates.flatMap((dt, i) => [
+        makeRec({ experimentId: `b-${i}`, createdAt: dt, canonicalModelId: 'model-a', totalScore: 92 }),
+        makeRec({ experimentId: `b-${i}`, createdAt: dt, canonicalModelId: 'model-b', totalScore: 80 }),
+      ]),
+      ...recDates.flatMap((dt, i) => [
+        makeRec({ experimentId: `r-${i}`, createdAt: dt, canonicalModelId: 'model-a', totalScore: 76 }),
+        makeRec({ experimentId: `r-${i}`, createdAt: dt, canonicalModelId: 'model-b', totalScore: 88 }),
+      ]),
+    ];
+
+    const drift = computeDriftAnalysis(degradedRecords, 'same-agent', { nowMs });
+    expect(drift.degradedCount).toBe(1);
+    expect(drift.improvedCount).toBe(1);
+    const aKey = 'model-a::high::official';
+    expect(drift.byEntityKey[aKey]?.status).toBe('degraded');
+    expect(drift.byEntityKey[aKey]?.deltaRelativeMargin).toBe(-12);
+    expect(drift.alerts[0]?.entityKey).toBe(aKey);
+
+    // Watch: drop of -4 relative margin (between 3.0 and 5.0)
+    const watchRecords: AggregationRecord[] = [
+      ...baseDates.flatMap((dt, i) => [
+        makeRec({ experimentId: `wb-${i}`, createdAt: dt, canonicalModelId: 'model-a', totalScore: 88 }),
+        makeRec({ experimentId: `wb-${i}`, createdAt: dt, canonicalModelId: 'model-b', totalScore: 80 }),
+      ]),
+      ...recDates.flatMap((dt, i) => [
+        makeRec({ experimentId: `wr-${i}`, createdAt: dt, canonicalModelId: 'model-a', totalScore: 84 }),
+        makeRec({ experimentId: `wr-${i}`, createdAt: dt, canonicalModelId: 'model-b', totalScore: 84 }),
+      ]),
+    ];
+    const watchDrift = computeDriftAnalysis(watchRecords, 'same-agent', { nowMs });
+    expect(watchDrift.byEntityKey[aKey]?.status).toBe('watch');
+    expect(watchDrift.byEntityKey[aKey]?.deltaRelativeMargin).toBe(-4);
+
+    // Difficulty shift immunity: BOTH models drop 12 raw points -> deltaRelativeMargin === 0 -> stable
+    const hardShiftRecords: AggregationRecord[] = [
+      ...baseDates.flatMap((dt, i) => [
+        makeRec({ experimentId: `hb-${i}`, createdAt: dt, canonicalModelId: 'model-a', totalScore: 92 }),
+        makeRec({ experimentId: `hb-${i}`, createdAt: dt, canonicalModelId: 'model-b', totalScore: 88 }),
+      ]),
+      ...recDates.flatMap((dt, i) => [
+        makeRec({ experimentId: `hr-${i}`, createdAt: dt, canonicalModelId: 'model-a', totalScore: 80 }),
+        makeRec({ experimentId: `hr-${i}`, createdAt: dt, canonicalModelId: 'model-b', totalScore: 76 }),
+      ]),
+    ];
+    const hardDrift = computeDriftAnalysis(hardShiftRecords, 'same-agent', { nowMs });
+    expect(hardDrift.byEntityKey[aKey]?.deltaAvgScore).toBe(-12);
+    expect(hardDrift.byEntityKey[aKey]?.deltaRelativeMargin).toBe(0);
+    expect(hardDrift.byEntityKey[aKey]?.status).toBe('stable');
+
+    // Insufficient sample gate: only 2 recent experiments
+    const smallRecords = degradedRecords.filter((r) => r.experimentId !== 'r-2');
+    const smallDrift = computeDriftAnalysis(smallRecords, 'same-agent', { nowMs });
+    expect(smallDrift.byEntityKey[aKey]?.status).toBe('insufficient');
+    expect(smallDrift.alerts).toHaveLength(0);
+  });
+
+  it('isolates drift by provider and flags judge mismatches', () => {
+    const baseDates = ['2026-10-30T00:00:00Z', '2026-11-05T00:00:00Z', '2026-11-10T00:00:00Z'];
+    const recDates = ['2026-12-10T00:00:00Z', '2026-12-15T00:00:00Z', '2026-12-20T00:00:00Z'];
+    const records: AggregationRecord[] = [
+      ...baseDates.flatMap((dt, i) => [
+        makeRec({ experimentId: `pb-${i}`, createdAt: dt, canonicalModelId: 'glm-5.4', provider: 'official', totalScore: 86, judgeModel: 'judge-v1' }),
+        makeRec({ experimentId: `pb-${i}`, createdAt: dt, canonicalModelId: 'glm-5.4', provider: 'relay', totalScore: 86, judgeModel: 'judge-v1' }),
+      ]),
+      ...recDates.flatMap((dt, i) => [
+        makeRec({ experimentId: `pr-${i}`, createdAt: dt, canonicalModelId: 'glm-5.4', provider: 'official', totalScore: 90, judgeModel: 'judge-v2' }),
+        makeRec({ experimentId: `pr-${i}`, createdAt: dt, canonicalModelId: 'glm-5.4', provider: 'relay', totalScore: 70, judgeModel: 'judge-v2' }),
+      ]),
+    ];
+
+    const drift = computeDriftAnalysis(records, 'same-agent', { nowMs });
+    expect(drift.byEntityKey['glm-5.4::high::official']?.status).toBe('improved');
+    expect(drift.byEntityKey['glm-5.4::high::relay']?.status).toBe('degraded');
+    expect(drift.byEntityKey['glm-5.4::high::relay']?.judgeMismatch).toBe(true);
+  });
+
+  it('computes auto-bucketed multi-entity time series and chronological entity timeline', () => {
+    const shortRecords: AggregationRecord[] = [
+      makeRec({ experimentId: 'd1', createdAt: '2026-12-20T00:00:00Z', canonicalModelId: 'm1', totalScore: 90 }),
+      makeRec({ experimentId: 'd1', createdAt: '2026-12-20T00:00:00Z', canonicalModelId: 'm2', totalScore: 80 }),
+      makeRec({ experimentId: 'd2', createdAt: '2026-12-23T00:00:00Z', canonicalModelId: 'm1', totalScore: 84 }),
+    ];
+    const dayTs = computeMultiEntityTimeSeries(shortRecords, 'same-agent', { bucket: 'auto' });
+    expect(dayTs.bucket).toBe('day');
+    expect(dayTs.buckets).toEqual(['2026-12-20', '2026-12-23']);
+    const m2Series = dayTs.series.find((s) => s.entityKey.startsWith('m2'))!;
+    expect(m2Series.points[0]?.avgScore).toBe(80);
+    expect(m2Series.points[1]).toBeNull();
+
+    const longRecords: AggregationRecord[] = [
+      makeRec({ experimentId: 'w1', createdAt: '2026-10-01T00:00:00Z', canonicalModelId: 'm1', totalScore: 90 }),
+      makeRec({ experimentId: 'w2', createdAt: '2026-11-20T00:00:00Z', canonicalModelId: 'm1', totalScore: 80 }),
+    ];
+    expect(computeMultiEntityTimeSeries(longRecords, 'same-agent', { bucket: 'auto' }).bucket).toBe('week');
+
+    const veryLongRecords: AggregationRecord[] = [
+      makeRec({ experimentId: 'm1', createdAt: '2026-01-01T00:00:00Z', canonicalModelId: 'm1', totalScore: 90 }),
+      makeRec({ experimentId: 'm2', createdAt: '2026-12-01T00:00:00Z', canonicalModelId: 'm1', totalScore: 80 }),
+    ];
+    expect(computeMultiEntityTimeSeries(veryLongRecords, 'same-agent', { bucket: 'auto' }).bucket).toBe('month');
+
+    const timeline = computeEntityTimeline(
+      [
+        makeRec({ experimentId: 't2', createdAt: '2026-12-10T00:00:00Z', canonicalModelId: 'm1', totalScore: 80, experimentMeanScore: 85 }),
+        makeRec({ experimentId: 't1', createdAt: '2026-12-01T00:00:00Z', canonicalModelId: 'm1', totalScore: 90, experimentMeanScore: 85 }),
+      ],
+      {
+        rollingWindow: 5,
+        baselineRecords: [
+          makeRec({ experimentId: 'tb1', createdAt: '2026-10-01T00:00:00Z', canonicalModelId: 'm1', totalScore: 92, experimentMeanScore: 86 }),
+        ],
+      },
+    );
+    expect(timeline.points.map((p) => p.experimentId)).toEqual(['t1', 't2']);
+    expect(timeline.points[1]?.rollingAvgScore).toBe(85);
+    expect(timeline.points[1]?.rollingAvgRelativeMargin).toBe(0);
+    expect(timeline.baselineAvgScore).toBe(92);
+    expect(timeline.baselineAvgRelativeMargin).toBe(6);
   });
 });

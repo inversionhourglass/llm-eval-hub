@@ -32,6 +32,99 @@ export interface DomainDef {
   dimensions: Array<{ id: string; labelZh: string; labelEn: string; weight: number }>;
 }
 
+export type TimeBucket = 'auto' | 'day' | 'week' | 'month';
+
+export type DriftStatus = 'degraded' | 'watch' | 'stable' | 'improved' | 'insufficient';
+
+export interface DriftDetectionSettings {
+  defaultRecentDays: number;
+  minSamples: number;
+  warningMarginDrop: number;
+  criticalMarginDrop: number;
+  failRateSpikePp: number;
+}
+
+export interface WindowStats {
+  experimentCount: number;
+  sampleCount: number;
+  avgScore: number | null;
+  avgRelativeMargin: number | null;
+  winRate: number | null;
+  failRate: number | null;
+  judges: string[];
+}
+
+export interface EntityDrift {
+  entityKey: string;
+  displayLabel: string;
+  canonicalModelId: string | null;
+  provider: string | null;
+  effortTier: string | null;
+  harness: string | null;
+  status: DriftStatus;
+  recent: WindowStats;
+  baseline: WindowStats;
+  deltaRelativeMargin: number | null;
+  deltaAvgScore: number | null;
+  deltaWinRate: number | null;
+  deltaFailRate: number | null;
+  judgeMismatch: boolean;
+  reasonCodes: string[];
+}
+
+export interface DriftSummary {
+  recentWindow: { from: string; to: string };
+  baselineWindow: { to: string };
+  settings: DriftDetectionSettings;
+  degradedCount: number;
+  watchCount: number;
+  improvedCount: number;
+  alerts: EntityDrift[];
+}
+
+export interface TimeSeriesBucketPoint {
+  bucket: string;
+  sampleCount: number;
+  experimentCount: number;
+  avgScore: number;
+  avgRelativeMargin: number;
+  winRate: number;
+  failRate: number;
+}
+
+export interface MultiEntityTimeSeries {
+  bucket: 'day' | 'week' | 'month';
+  buckets: string[];
+  series: Array<{
+    entityKey: string;
+    displayLabel: string;
+    points: Array<TimeSeriesBucketPoint | null>;
+  }>;
+}
+
+export interface EntityTimelinePoint {
+  experimentId: string;
+  experimentTitle: string;
+  domain: string;
+  createdAt: string;
+  totalScore: number;
+  relativeMargin: number;
+  rollingAvgScore: number;
+  rollingAvgRelativeMargin: number;
+  status: string;
+  effortTier: string;
+  provider: string | null;
+  harness: string;
+  grade: string;
+}
+
+export interface EntityTimelineResult {
+  rollingWindow: number;
+  baselineAvgScore: number | null;
+  baselineAvgRelativeMargin: number | null;
+  points: EntityTimelinePoint[];
+}
+
 export interface LeaderboardRow {
   entityKey: string;
   displayLabel: string;
@@ -68,6 +161,7 @@ export interface LeaderboardRow {
   avgToolsPerTurn: number | null;
   toolErrorRate: number | null;
   dimensionAverages: Record<string, number>;
+  drift?: EntityDrift | null;
 }
 
 export interface OverviewResponse {
@@ -76,6 +170,8 @@ export interface OverviewResponse {
   mergeProviders: boolean;
   paretoX: 'modelDurationSec' | 'wallClockSec' | 'costUsd' | 'reasoningTokens';
   leaderboard: LeaderboardRow[];
+  driftSummary: DriftSummary;
+  timeSeries: MultiEntityTimeSeries;
   recommendations: {
     ceiling: LeaderboardRow | null;
     mostReliable: LeaderboardRow | null;
