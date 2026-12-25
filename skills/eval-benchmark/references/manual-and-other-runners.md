@@ -2,6 +2,8 @@
 
 `llm-eval-hub` does NOT lock you into Orca Orchestration. Any runner producing comparable outputs and a valid `EvalBundleV1` works identically.
 
+> See [`orchestrators-and-compatibility.md`](orchestrators-and-compatibility.md) for the full compatibility matrix of other native multi-worktree / multi-agent Harnesses (Antigravity, Claude Code, OpenCode, Codex, Pi/OMP, Cursor), shell-driven coordinator execution of headless CLIs across `git worktree`s, and the semi-automated handoff flow when the active Harness is Tier C (restricted/unsupported).
+
 ## Manual Git Worktree Setup
 
 ```bash
