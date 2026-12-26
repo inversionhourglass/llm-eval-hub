@@ -270,6 +270,16 @@ export function ExperimentDetailPage() {
   const activeRight = rightRunKey || orderedRuns[1]?.id || orderedRuns[0]?.id || '';
 
   const reasonBarOption: EChartsOption = useMemo(() => {
+    const tierColors: Record<string, string> = {
+      none: '#94a3b8',
+      minimal: '#38bdf8',
+      low: '#60a5fa',
+      medium: '#34d399',
+      high: '#818cf8',
+      xhigh: '#c084fc',
+      max: '#f472b6',
+      custom: '#fbbf24',
+    };
     return {
       backgroundColor: 'transparent',
       tooltip: { trigger: 'axis' },
@@ -291,12 +301,7 @@ export function ExperimentDetailPage() {
           data: orderedRuns.map((r) => ({
             value: r.reasoningTokens ?? 0,
             itemStyle: {
-              color:
-                r.effortTier === 'max'
-                  ? '#f472b6'
-                  : r.effortTier === 'high'
-                    ? '#818cf8'
-                    : '#60a5fa',
+              color: tierColors[r.effortTier] ?? '#60a5fa',
               borderRadius: [6, 6, 0, 0],
             },
           })),

@@ -576,4 +576,175 @@ describe('llm-eval-hub server API', () => {
     expect(ov2.driftSummary.degradedCount).toBe(0);
     expect(ov2.leaderboard.find((r) => r.canonicalModelId === 'model-a')?.drift?.status).toBe('insufficient');
   });
+
+  it('backfills legacy effort_tier rows via idempotent migration v2 while preserving manual overrides', async () => {
+    const ingestRes = await app.request('/api/ingest', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(
+        makeBundle({
+          runs: [
+            {
+              id: 'r-minimal',
+              label: 'm (minimal)',
+              harness: 'codex',
+              provider: 'openai',
+              rawModelId: 'gpt-5',
+              effortRaw: 'minimal',
+              telemetryTier: 'L2',
+              status: 'completed',
+              purity: 'clean',
+              humanInterventions: 0,
+            },
+            {
+              id: 'r-xhigh',
+              label: 'm (xhigh)',
+              harness: 'codex',
+              provider: 'openai',
+              rawModelId: 'gpt-5',
+              effortRaw: 'xhigh',
+              telemetryTier: 'L2',
+              status: 'completed',
+              purity: 'clean',
+              humanInterventions: 0,
+            },
+            {
+              id: 'r-extra-high',
+              label: 'm (extra-high)',
+              harness: 'codex',
+              provider: 'openai',
+              rawModelId: 'gpt-5',
+              effortRaw: 'extra-high',
+              telemetryTier: 'L2',
+              status: 'completed',
+              purity: 'clean',
+              humanInterventions: 0,
+            },
+            {
+              id: 'r-budget-2k',
+              label: 'm (budget:2000)',
+              harness: 'codex',
+              provider: 'openai',
+              rawModelId: 'gpt-5',
+              effortRaw: 'budget:2000',
+              telemetryTier: 'L2',
+              status: 'completed',
+              purity: 'clean',
+              humanInterventions: 0,
+            },
+            {
+              id: 'r-budget-32k',
+              label: 'm (budget:32000)',
+              harness: 'codex',
+              provider: 'openai',
+              rawModelId: 'gpt-5',
+              effortRaw: 'budget:32000',
+              telemetryTier: 'L2',
+              status: 'completed',
+              purity: 'clean',
+              humanInterventions: 0,
+            },
+            {
+              id: 'r-max',
+              label: 'm (max)',
+              harness: 'codex',
+              provider: 'openai',
+              rawModelId: 'gpt-5',
+              effortRaw: 'max',
+              telemetryTier: 'L2',
+              status: 'completed',
+              purity: 'clean',
+              humanInterventions: 0,
+            },
+            {
+              id: 'r-manual',
+              label: 'm (custom override)',
+              harness: 'codex',
+              provider: 'openai',
+              rawModelId: 'gpt-5',
+              effortRaw: 'custom-label',
+              effortTier: 'high',
+              telemetryTier: 'L2',
+              status: 'completed',
+              purity: 'clean',
+              humanInterventions: 0,
+            },
+          ],
+          evaluations: [
+            {
+              kind: 'llm-judge',
+              isPrimary: true,
+              judge: { agent: 'antigravity', model: 'judge-pro' },
+              judgingMode: 'blind',
+              runScores: [
+                { runId: 'r-minimal', totalScore: 70, dimensionScores: { requirements: 20 } },
+                { runId: 'r-xhigh', totalScore: 90, dimensionScores: { requirements: 20 } },
+                { runId: 'r-extra-high', totalScore: 89, dimensionScores: { requirements: 20 } },
+                { runId: 'r-budget-2k', totalScore: 72, dimensionScores: { requirements: 20 } },
+                { runId: 'r-budget-32k', totalScore: 91, dimensionScores: { requirements: 20 } },
+                { runId: 'r-max', totalScore: 92, dimensionScores: { requirements: 20 } },
+                { runId: 'r-manual', totalScore: 85, dimensionScores: { requirements: 20 } },
+              ],
+            },
+          ],
+        }),
+      ),
+    });
+    expect(ingestRes.status).toBe(201);
+
+    // Simulate pre-migration v1 DB state
+    const setLegacyTier = db.sqlite.prepare('UPDATE runs SET effort_tier = ? WHERE run_key = ?');
+    setLegacyTier.run('low', 'r-minimal');
+    setLegacyTier.run('max', 'r-xhigh');
+    setLegacyTier.run('custom', 'r-extra-high');
+    setLegacyTier.run('low', 'r-budget-2k');
+    setLegacyTier.run('max', 'r-budget-32k');
+    setLegacyTier.run('max', 'r-max');
+    setLegacyTier.run('high', 'r-manual');
+    db.sqlite.prepare('DELETE FROM schema_migrations WHERE version = 2').run();
+
+    const dataDir = db.dataDir;
+    db.close();
+
+    // Re-open triggers migration v2 backfill
+    db = openHubDatabase(dataDir);
+    const readTiers = () => {
+      const rows = db.sqlite
+        .prepare('SELECT run_key, effort_tier FROM runs ORDER BY run_key ASC')
+        .all() as Array<{ run_key: string; effort_tier: string }>;
+      return Object.fromEntries(rows.map((r) => [r.run_key, r.effort_tier]));
+    };
+
+    expect(readTiers()).toEqual({
+      'r-budget-2k': 'minimal',
+      'r-budget-32k': 'xhigh',
+      'r-extra-high': 'xhigh',
+      'r-manual': 'high',
+      'r-max': 'max',
+      'r-minimal': 'minimal',
+      'r-xhigh': 'xhigh',
+    });
+
+    const m2 = db.sqlite
+      .prepare('SELECT version FROM schema_migrations WHERE version = 2')
+      .get() as { version: number } | undefined;
+    expect(m2?.version).toBe(2);
+
+    // Re-open again to verify idempotency
+    db.close();
+    db = openHubDatabase(dataDir);
+    expect(readTiers()).toEqual({
+      'r-budget-2k': 'minimal',
+      'r-budget-32k': 'xhigh',
+      'r-extra-high': 'xhigh',
+      'r-manual': 'high',
+      'r-max': 'max',
+      'r-minimal': 'minimal',
+      'r-xhigh': 'xhigh',
+    });
+    const m2Count = db.sqlite
+      .prepare('SELECT COUNT(*) AS cnt FROM schema_migrations WHERE version = 2')
+      .get() as { cnt: number };
+    expect(m2Count.cnt).toBe(1);
+  });
 });

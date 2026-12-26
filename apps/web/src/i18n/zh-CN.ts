@@ -140,7 +140,7 @@ export const zhCN = {
     metricReasonTok: 'Reasoning Tokens',
     metricModelDur: '纯推理耗时 (s)',
     metricCost: '等效费用 ($)',
-    chartTitle: '强度档位演进曲线（none → low → medium → high → max）',
+    chartTitle: '强度档位演进曲线（none → minimal → low → medium → high → xhigh → max）',
     regressionTitle: '过度思考回退警示',
     regressionDesc: '{{model}} @ {{harness}} 从 {{from}} 升至 {{to}}：思考量增加 {{deltaTok}} tok，但均分变化 {{deltaScore}} 分。',
     tableTitle: '档位跃迁边际收益表',

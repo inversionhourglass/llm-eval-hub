@@ -12,7 +12,7 @@ import {
 } from '../components/TimeRangeBar.js';
 import { apiJson, type DomainDef, type EffortScalingResponse } from '../lib/api.js';
 
-const TIERS = ['none', 'low', 'medium', 'high', 'max'] as const;
+const TIERS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
 const COLORS = ['#38bdf8', '#fbbf24', '#a78bfa', '#34d399', '#f472b6', '#60a5fa'];
 
 export function EffortScalingPage() {

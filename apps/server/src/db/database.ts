@@ -6,6 +6,7 @@ import {
   DEFAULT_MODEL_ALIASES,
   DEFAULT_MODEL_PRICING,
   HubSettingsSchema,
+  normalizeEffortTier,
   type DomainDefinition,
   type HubSettings,
   type ModelAlias,
@@ -52,6 +53,38 @@ export function openHubDatabase(dataDir: string): HubDatabase {
     sqlite
       .prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (1, ?)')
       .run(now);
+  }
+
+  const hasMigration2 = sqlite
+    .prepare('SELECT version FROM schema_migrations WHERE version = 2')
+    .get();
+  if (!hasMigration2) {
+    sqlite.exec('BEGIN IMMEDIATE;');
+    try {
+      const existingRuns = sqlite
+        .prepare('SELECT id, effort_raw, effort_tier FROM runs')
+        .all() as Array<{ id: string; effort_raw: string; effort_tier: string }>;
+      const updateTier = sqlite.prepare('UPDATE runs SET effort_tier = ? WHERE id = ?');
+      for (const row of existingRuns) {
+        const nextTier = normalizeEffortTier(String(row.effort_raw));
+        const prevTier = String(row.effort_tier);
+        const shouldBackfill =
+          nextTier !== prevTier &&
+          ((prevTier === 'low' && nextTier === 'minimal') ||
+            (prevTier === 'max' && nextTier === 'xhigh') ||
+            (prevTier === 'custom' && nextTier !== 'custom'));
+        if (shouldBackfill) {
+          updateTier.run(nextTier, String(row.id));
+        }
+      }
+      sqlite
+        .prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (2, ?)')
+        .run(now);
+      sqlite.exec('COMMIT;');
+    } catch (err) {
+      sqlite.exec('ROLLBACK;');
+      throw err;
+    }
   }
 
   // Seed default domains idempotently

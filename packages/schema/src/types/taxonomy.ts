@@ -42,14 +42,25 @@ export type DomainProposal = z.infer<typeof DomainProposalSchema>;
 export const DomainGovernanceModeSchema = z.enum(['strict', 'review', 'auto']);
 export type DomainGovernanceMode = z.infer<typeof DomainGovernanceModeSchema>;
 
-export const EffortTierSchema = z.enum(['none', 'low', 'medium', 'high', 'max', 'custom']);
+export const EffortTierSchema = z.enum([
+  'none',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+  'custom',
+]);
 export type EffortTier = z.infer<typeof EffortTierSchema>;
 
 export const EFFORT_TIER_ORDER: readonly EffortTier[] = [
   'none',
+  'minimal',
   'low',
   'medium',
   'high',
+  'xhigh',
   'max',
 ];
 

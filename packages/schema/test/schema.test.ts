@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_DOMAINS,
+  EFFORT_TIER_ORDER,
   EvalBundleV1Schema,
   HARNESS_CAPABILITIES,
+  compareEffortTiers,
   computeBradleyTerryElo,
   computeDriftAnalysis,
   computeEffortScaling,
@@ -109,15 +111,54 @@ describe('EvalBundleV1Schema & defaults', () => {
 });
 
 describe('Normalizers', () => {
-  it('maps effort levels across naming schemes', () => {
+  it('maps effort levels across naming schemes (7 ordered tiers + custom)', () => {
+    expect(EFFORT_TIER_ORDER).toEqual([
+      'none',
+      'minimal',
+      'low',
+      'medium',
+      'high',
+      'xhigh',
+      'max',
+    ]);
     expect(normalizeEffortTier('off')).toBe('none');
-    expect(normalizeEffortTier('minimal')).toBe('low');
+    expect(normalizeEffortTier('minimal')).toBe('minimal');
+    expect(normalizeEffortTier('min')).toBe('minimal');
+    expect(normalizeEffortTier('lite')).toBe('minimal');
+    expect(normalizeEffortTier('low')).toBe('low');
+    expect(normalizeEffortTier('fast')).toBe('low');
     expect(normalizeEffortTier('default')).toBe('medium');
     expect(normalizeEffortTier('deep')).toBe('high');
-    expect(normalizeEffortTier('xhigh')).toBe('max');
-    expect(normalizeEffortTier('budget:32000')).toBe('max');
-    expect(normalizeEffortTier('budget:2000')).toBe('low');
+    expect(normalizeEffortTier('xhigh')).toBe('xhigh');
+    expect(normalizeEffortTier('extra-high')).toBe('xhigh');
+    expect(normalizeEffortTier('extra_high')).toBe('xhigh');
+    expect(normalizeEffortTier('extrahigh')).toBe('xhigh');
+    expect(normalizeEffortTier('very-high')).toBe('xhigh');
+    expect(normalizeEffortTier('very_high')).toBe('xhigh');
+    expect(normalizeEffortTier('max')).toBe('max');
+    expect(normalizeEffortTier('maximum')).toBe('max');
+    expect(normalizeEffortTier('ultra')).toBe('max');
+    expect(normalizeEffortTier('extreme')).toBe('max');
+    expect(normalizeEffortTier('budget:0')).toBe('none');
+    expect(normalizeEffortTier('budget:2000')).toBe('minimal');
+    expect(normalizeEffortTier('budget:6000')).toBe('low');
+    expect(normalizeEffortTier('budget:14000')).toBe('medium');
+    expect(normalizeEffortTier('budget:28000')).toBe('high');
+    expect(normalizeEffortTier('budget:32000')).toBe('xhigh');
+    expect(normalizeEffortTier('budget:64000')).toBe('max');
     expect(normalizeEffortTier('weird-custom')).toBe('custom');
+
+    const sorted = ['custom', 'max', 'low', 'xhigh', 'none', 'high', 'minimal', 'medium'] as const;
+    expect([...sorted].sort(compareEffortTiers)).toEqual([
+      'none',
+      'minimal',
+      'low',
+      'medium',
+      'high',
+      'xhigh',
+      'max',
+      'custom',
+    ]);
   });
 
   it('resolves canonical model aliases across providers', () => {
@@ -235,6 +276,63 @@ describe('Bradley-Terry Elo & Aggregation', () => {
     expect(pareto.find((p) => p.effortTier === 'max')?.isParetoOptimal).toBe(false);
     expect(pareto.find((p) => p.effortTier === 'high')?.isParetoOptimal).toBe(true);
     expect(pareto.find((p) => p.effortTier === 'low')?.isParetoOptimal).toBe(true);
+  });
+
+  it('keeps minimal, low, high, xhigh, and max distinct within a single experiment for effort scaling', () => {
+    const base: Omit<
+      AggregationRecord,
+      'runKey' | 'effortRaw' | 'effortTier' | 'totalScore' | 'grade' | 'modelDurationSec' | 'reasoningTokens' | 'reportedCostUsd'
+    > = {
+      experimentId: 'e-7tier',
+      experimentTitle: '7-Tier Effort Scaling',
+      domain: 'backend',
+      createdAt: '2026-12-26T00:00:00.000Z',
+      canonicalModelId: 'model-z',
+      rawModelId: 'model-z',
+      provider: 'openai',
+      harness: 'codex',
+      telemetryTier: 'L3',
+      status: 'completed',
+      purity: 'clean',
+      dimensionScores: { requirements: 20 },
+      wallClockSec: 1000,
+      totalTokens: 10000,
+      estimatedCostUsd: null,
+      turnCount: 20,
+      toolCallCount: 40,
+      toolErrorCount: 1,
+      thinkChars: 5000,
+      peakThinkChars: 1000,
+      hardChecks: { buildPass: true, testsPass: true, rulesCompliant: true },
+    };
+
+    const records: AggregationRecord[] = [
+      { ...base, runKey: 'r-minimal', effortRaw: 'minimal', effortTier: 'minimal', totalScore: 76, grade: 'B', modelDurationSec: 80, reasoningTokens: 2000, reportedCostUsd: 0.2 },
+      { ...base, runKey: 'r-low', effortRaw: 'low', effortTier: 'low', totalScore: 81, grade: 'B+', modelDurationSec: 120, reasoningTokens: 5000, reportedCostUsd: 0.5 },
+      { ...base, runKey: 'r-high', effortRaw: 'high', effortTier: 'high', totalScore: 88, grade: 'A', modelDurationSec: 220, reasoningTokens: 16000, reportedCostUsd: 1.4 },
+      { ...base, runKey: 'r-xhigh', effortRaw: 'xhigh', effortTier: 'xhigh', totalScore: 93, grade: 'A+', modelDurationSec: 340, reasoningTokens: 32000, reportedCostUsd: 2.5 },
+      { ...base, runKey: 'r-max', effortRaw: 'max', effortTier: 'max', totalScore: 91, grade: 'A+', modelDurationSec: 480, reasoningTokens: 55000, reportedCostUsd: 4.0 },
+    ];
+
+    const scaling = computeEffortScaling(records);
+    expect(scaling.pairedExperimentCount).toBe(1);
+    expect(scaling.series).toHaveLength(1);
+    expect(scaling.series[0]?.points.map((p) => p.effortTier)).toEqual([
+      'minimal',
+      'low',
+      'high',
+      'xhigh',
+      'max',
+    ]);
+    expect(scaling.series[0]?.transitions.map((t) => `${t.fromTier}->${t.toTier}`)).toEqual([
+      'minimal->low',
+      'low->high',
+      'high->xhigh',
+      'xhigh->max',
+    ]);
+    expect(scaling.regressions).toHaveLength(1);
+    expect(scaling.regressions[0]?.fromTier).toBe('xhigh');
+    expect(scaling.regressions[0]?.toTier).toBe('max');
   });
 
   it('separates providers by default, supports opt-in mergeProviders, and prevents cross-provider effort pairing', () => {

@@ -140,7 +140,7 @@ export const en = {
     metricReasonTok: 'Reasoning Tokens',
     metricModelDur: 'Model Latency (s)',
     metricCost: 'Cost ($)',
-    chartTitle: 'Effort Scaling Curves (none → low → medium → high → max)',
+    chartTitle: 'Effort Scaling Curves (none → minimal → low → medium → high → xhigh → max)',
     regressionTitle: 'Overthinking Regression Alert',
     regressionDesc: '{{model}} @ {{harness}} from {{from}} to {{to}}: +{{deltaTok}} reasoning tokens, Δscore {{deltaScore}}.',
     tableTitle: 'Paired Transition Marginal ROI',
