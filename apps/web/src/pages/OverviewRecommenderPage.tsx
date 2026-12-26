@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, Award, Download, Gauge, ShieldCheck, Zap } from 'lucide-react';
+import { AlertTriangle, Award, Clock, Download, Eye, EyeOff, Gauge, ShieldCheck, Zap } from 'lucide-react';
 import type { EChartsOption } from 'echarts';
 import { EChart } from '../components/EChart.js';
 import {
@@ -22,10 +22,31 @@ import {
 } from '../lib/api.js';
 
 const TREND_COLORS = ['#38bdf8', '#34d399', '#fbbf24', '#a78bfa', '#fb7185', '#60a5fa'];
+const UNKNOWN_PARETO_PROVIDER = '__unknown__';
+
+function getParetoPointProviders(pt: OverviewResponse['pareto'][number]): string[] {
+  if (pt.provider) return [pt.provider];
+  if (pt.providers.length > 0) return pt.providers;
+  return [UNKNOWN_PARETO_PROVIDER];
+}
 
 function formatSigned(val: number | null | undefined, suffix = ''): string {
   if (val === null || val === undefined) return '—';
   return `${val > 0 ? '+' : ''}${val}${suffix}`;
+}
+
+function formatExperimentTime(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '—';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  const d = new Date(trimmed);
+  if (Number.isNaN(d.getTime())) return trimmed;
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const min = String(d.getMinutes()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd} ${hh}:${min}`;
 }
 
 export function OverviewRecommenderPage() {
@@ -43,6 +64,7 @@ export function OverviewRecommenderPage() {
   const [blindOnly, setBlindOnly] = useState(false);
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [paretoX, setParetoX] = useState<'modelDurationSec' | 'wallClockSec' | 'costUsd' | 'reasoningTokens'>('modelDurationSec');
+  const [hiddenParetoProviders, setHiddenParetoProviders] = useState<string[]>([]);
   const [timeRange, setTimeRange] = useState<TimeRangeValue>(DEFAULT_TIME_RANGE);
   const [trendMetric, setTrendMetric] = useState<'avgRelativeMargin' | 'avgScore' | 'winRate'>('avgRelativeMargin');
   const [trendBucket, setTrendBucket] = useState<TimeBucket>('auto');
@@ -98,9 +120,103 @@ export function OverviewRecommenderPage() {
 
   const overview = overviewQuery.data;
 
+  const paretoProviderEntries = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const pt of overview?.pareto ?? []) {
+      for (const prov of new Set(getParetoPointProviders(pt))) {
+        counts.set(prov, (counts.get(prov) ?? 0) + 1);
+      }
+    }
+    return [...counts.entries()]
+      .map(([key, count]) => ({ key, count }))
+      .sort((a, b) => {
+        if (a.key === UNKNOWN_PARETO_PROVIDER) return 1;
+        if (b.key === UNKNOWN_PARETO_PROVIDER) return -1;
+        return a.key.localeCompare(b.key);
+      });
+  }, [overview?.pareto]);
+
+  const showParetoProviderFilter = paretoProviderEntries.some(
+    (entry) => entry.key !== UNKNOWN_PARETO_PROVIDER,
+  );
+
+  const activeHiddenParetoSet = useMemo(() => {
+    const present = new Set(paretoProviderEntries.map((entry) => entry.key));
+    return new Set(hiddenParetoProviders.filter((key) => present.has(key)));
+  }, [hiddenParetoProviders, paretoProviderEntries]);
+
+  const toggleParetoProvider = (providerKey: string) => {
+    setHiddenParetoProviders((prev) =>
+      prev.includes(providerKey)
+        ? prev.filter((k) => k !== providerKey)
+        : [...prev, providerKey],
+    );
+  };
+
+  const visibleParetoPoints = useMemo(() => {
+    const raw = overview?.pareto ?? [];
+    const filtered = raw.filter((pt) =>
+      getParetoPointProviders(pt).some((prov) => !activeHiddenParetoSet.has(prov)),
+    );
+    return filtered.map((pt) => {
+      const dominated = filtered.some(
+        (other) =>
+          other.entityKey !== pt.entityKey &&
+          other.xValue <= pt.xValue &&
+          other.avgScore >= pt.avgScore &&
+          (other.xValue < pt.xValue || other.avgScore > pt.avgScore),
+      );
+      return { ...pt, isParetoOptimal: !dominated };
+    });
+  }, [overview?.pareto, activeHiddenParetoSet]);
+
   const paretoOption: EChartsOption = useMemo(() => {
-    const pts = overview?.pareto ?? [];
-    const frontier = pts.filter((p) => p.isParetoOptimal).sort((a, b) => a.xValue - b.xValue);
+    const frontier = visibleParetoPoints
+      .filter((p) => p.isParetoOptimal)
+      .sort((a, b) => a.xValue - b.xValue);
+    const optimalPts = visibleParetoPoints.filter((p) => p.isParetoOptimal);
+    const dominatedPts = visibleParetoPoints.filter((p) => !p.isParetoOptimal);
+    const xAxisName = t(
+      paretoX === 'modelDurationSec'
+        ? 'overview.axisModelDur'
+        : paretoX === 'wallClockSec'
+          ? 'overview.axisWallClock'
+          : paretoX === 'costUsd'
+            ? 'overview.axisCost'
+            : 'overview.axisReasonTok',
+    );
+    const toScatterDatum = (p: OverviewResponse['pareto'][number]) => ({
+      value: [p.xValue, p.avgScore],
+      symbolSize: p.reasoningTokens
+        ? Math.max(12, Math.min(34, Math.sqrt(p.reasoningTokens) * 0.14))
+        : 16,
+      itemStyle: {
+        color: p.isParetoOptimal ? '#34d399' : '#38bdf8',
+        opacity: p.isParetoOptimal ? 0.92 : 0.8,
+        borderColor: '#0f172a',
+        borderWidth: 1.5,
+      },
+      label: {
+        show: true,
+        position: 'top' as const,
+        formatter: p.displayLabel,
+        color: p.isParetoOptimal ? '#d1fae5' : '#cbd5e1',
+        fontWeight: p.isParetoOptimal ? 600 : 400,
+        fontSize: 11,
+      },
+      meta: p,
+    });
+    const emphasisConfig = {
+      scale: 1.25,
+      label: {
+        show: true,
+        color: '#f8fafc',
+        fontWeight: 600 as const,
+        backgroundColor: 'rgba(15, 23, 42, 0.92)',
+        padding: [2, 6],
+        borderRadius: 4,
+      },
+    };
     return {
       backgroundColor: 'transparent',
       tooltip: {
@@ -109,21 +225,13 @@ export function OverviewRecommenderPage() {
           const item = params as { data?: { meta?: OverviewResponse['pareto'][number] } };
           const m = item.data?.meta;
           if (!m) return '';
-          return `<strong>${m.displayLabel}</strong><br/>Elo: ${m.elo} · Avg: ${m.avgScore}<br/>X: ${m.xValue}${m.reasoningTokens ? `<br/>Reason Tok: ${m.reasoningTokens.toLocaleString()}` : ''}${m.isParetoOptimal ? '<br/><span style="color:#34d399">★ Pareto Optimal</span>' : ''}`;
+          return `<strong>${m.displayLabel}</strong><br/>Elo: ${m.elo} · Avg: ${m.avgScore}<br/>${xAxisName}: ${m.xValue}${m.reasoningTokens ? `<br/>Reason Tok: ${m.reasoningTokens.toLocaleString()}` : ''}${m.isParetoOptimal ? `<br/><span style="color:#34d399">${t('overview.paretoOptimalTag')}</span>` : ''}`;
         },
       },
-      grid: { left: 52, right: 24, top: 24, bottom: 44 },
+      grid: { left: 56, right: 32, top: 28, bottom: 48 },
       xAxis: {
         type: 'value',
-        name: t(
-          paretoX === 'modelDurationSec'
-            ? 'overview.axisModelDur'
-            : paretoX === 'wallClockSec'
-              ? 'overview.axisWallClock'
-              : paretoX === 'costUsd'
-                ? 'overview.axisCost'
-                : 'overview.axisReasonTok',
-        ),
+        name: xAxisName,
         nameLocation: 'middle',
         nameGap: 26,
         axisLabel: { color: '#94a3b8' },
@@ -132,42 +240,41 @@ export function OverviewRecommenderPage() {
       },
       yAxis: {
         type: 'value',
+        name: t('overview.paretoYAxis'),
+        nameTextStyle: { color: '#94a3b8' },
         scale: true,
         axisLabel: { color: '#94a3b8' },
         splitLine: { lineStyle: { color: 'rgba(148,163,184,0.12)' } },
       },
       series: [
         {
+          name: t('overview.paretoLegendFrontier'),
           type: 'line',
           data: frontier.map((p) => [p.xValue, p.avgScore]),
           lineStyle: { color: '#34d399', type: 'dashed', width: 2 },
           symbol: 'none',
           silent: true,
+          z: 2,
         },
         {
+          name: t('overview.paretoLegendFrontier'),
           type: 'scatter',
-          data: pts.map((p) => ({
-            value: [p.xValue, p.avgScore],
-            symbolSize: p.reasoningTokens ? Math.max(12, Math.min(34, Math.sqrt(p.reasoningTokens) * 0.14)) : 16,
-            itemStyle: {
-              color: p.isParetoOptimal ? '#34d399' : '#38bdf8',
-              opacity: 0.85,
-              borderColor: '#0f172a',
-              borderWidth: 1.5,
-            },
-            label: {
-              show: true,
-              position: 'top',
-              formatter: p.displayLabel,
-              color: '#cbd5e1',
-              fontSize: 11,
-            },
-            meta: p,
-          })),
+          z: 5,
+          labelLayout: { moveOverlap: 'shiftY', hideOverlap: true },
+          emphasis: emphasisConfig,
+          data: optimalPts.map(toScatterDatum),
+        },
+        {
+          name: t('overview.paretoLegendDominated'),
+          type: 'scatter',
+          z: 3,
+          labelLayout: { moveOverlap: 'shiftY', hideOverlap: true },
+          emphasis: emphasisConfig,
+          data: dominatedPts.map(toScatterDatum),
         },
       ],
     };
-  }, [overview?.pareto, paretoX, t]);
+  }, [visibleParetoPoints, paretoX, t]);
 
   const trendOption: EChartsOption = useMemo(() => {
     const ts = overview?.timeSeries;
@@ -328,6 +435,7 @@ export function OverviewRecommenderPage() {
                 onClick={() => {
                   setDomain(item.domain.id);
                   setSelectedTags([]);
+                  setHiddenParetoProviders([]);
                 }}
                 className={`chip-btn ${active ? 'chip-btn-active' : ''}`}
               >
@@ -739,7 +847,83 @@ export function OverviewRecommenderPage() {
                 </select>
               </div>
             </div>
-            <EChart option={paretoOption} height={320} />
+
+            <div className="mb-3 space-y-1.5 rounded-lg border border-slate-800/80 bg-slate-950/50 px-3 py-2 text-[11px] text-slate-300">
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
+                <span className="inline-flex items-center gap-2">
+                  <span className="inline-flex items-center">
+                    <span className="h-2.5 w-2.5 rounded-full bg-emerald-400" />
+                    <span className="ml-1 inline-block w-5 border-t-2 border-dashed border-emerald-400" />
+                  </span>
+                  <span className="text-emerald-200">{t('overview.paretoLegendFrontier')}</span>
+                </span>
+                <span className="inline-flex items-center gap-2">
+                  <span className="h-2.5 w-2.5 rounded-full bg-sky-400" />
+                  <span>{t('overview.paretoLegendDominated')}</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="inline-flex items-center gap-0.5">
+                    <span className="h-1.5 w-1.5 rounded-full border border-slate-400/80" />
+                    <span className="h-2.5 w-2.5 rounded-full border border-slate-400/80" />
+                    <span className="h-3.5 w-3.5 rounded-full border border-slate-400/80" />
+                  </span>
+                  <span>{t('overview.paretoLegendBubble')}</span>
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-400">{t('overview.paretoDesc')}</p>
+            </div>
+
+            {showParetoProviderFilter && (
+              <div className="mb-3 flex flex-wrap items-center gap-1.5 text-xs">
+                <span className="mr-1 text-slate-400">{t('overview.paretoProviders')}:</span>
+                {paretoProviderEntries.map((entry) => {
+                  const isHidden = activeHiddenParetoSet.has(entry.key);
+                  const label =
+                    entry.key === UNKNOWN_PARETO_PROVIDER
+                      ? t('overview.paretoProviderUnknown')
+                      : entry.key;
+                  return (
+                    <button
+                      key={entry.key}
+                      type="button"
+                      aria-pressed={!isHidden}
+                      onClick={() => toggleParetoProvider(entry.key)}
+                      className={`chip-btn ${isHidden ? 'opacity-50 line-through' : 'chip-btn-active'}`}
+                    >
+                      {isHidden ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
+                      <span>{label}</span>
+                      <span className="rounded bg-slate-900/70 px-1.5 py-0.5 text-[10px] text-slate-300 tabular-nums">
+                        {entry.count}
+                      </span>
+                    </button>
+                  );
+                })}
+                {activeHiddenParetoSet.size > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setHiddenParetoProviders([])}
+                    className="ml-1 text-[11px] text-sky-300 hover:underline"
+                  >
+                    {t('overview.paretoShowAllProviders')}
+                  </button>
+                )}
+              </div>
+            )}
+
+            {(overview?.pareto.length ?? 0) > 0 && visibleParetoPoints.length === 0 ? (
+              <div className="flex flex-col items-center justify-center gap-3 py-14 text-center text-xs text-slate-400">
+                <p>{t('overview.paretoAllHidden')}</p>
+                <button
+                  type="button"
+                  onClick={() => setHiddenParetoProviders([])}
+                  className="chip-btn chip-btn-active"
+                >
+                  {t('overview.paretoShowAllProviders')}
+                </button>
+              </div>
+            ) : (
+              <EChart option={paretoOption} height={360} />
+            )}
           </div>
 
           {/* Time Trend Comparison */}
@@ -794,7 +978,15 @@ export function OverviewRecommenderPage() {
               >
                 <div>
                   <div className="font-medium text-slate-100">{exp.title}</div>
-                  <div className="mt-1 flex flex-wrap gap-1.5 text-[11px] text-slate-400">
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
+                    <span
+                      className="inline-flex items-center gap-1 text-slate-300 tabular-nums"
+                      title={exp.createdAt}
+                    >
+                      <Clock className="h-3 w-3 text-slate-400" />
+                      {formatExperimentTime(exp.createdAt)}
+                    </span>
+                    <span>·</span>
                     <span>{exp.experimentMode}</span>
                     <span>·</span>
                     <span>{exp.judgingMode === 'blind' ? t('common.blind') : t('common.open')}</span>
